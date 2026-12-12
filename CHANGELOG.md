@@ -13,6 +13,7 @@
 
 ### Interno
 - `_analyze_batch_impl` (lote de arquivos) decomposta de 122 para 30 linhas: análise de um arquivo, anexação dos relacionamentos e estado do lote em funções próprias. A validação da requisição, que era copiada em `/analyze-batch` e `/analyze-progress`, ficou em um só lugar.
+- `build_semantic_model` decomposta de 104 para 18 linhas (classificação de cada coluna, tabela semântica, relacionamentos, domínios de negócio).
 - `build_dashboard_blueprint` decomposta de 131 para 36 linhas (seleção da Visão Geral, páginas temáticas, filtros e interações).
 - `discover_insights` decomposta de 178 para 28 linhas: uma função por tipo de sugestão (KPI, anomalia, dimensão × medida, segmentação, tendência, detalhamento, razão), na mesma ordem de antes.
 - Remoção de acentos feita em um único lugar (`app/core/text.py`); `schema_analyzer` e `structure/builder` tinham cópias manuais.
