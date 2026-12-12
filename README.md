@@ -14,6 +14,18 @@ O projeto foi desenvolvido com foco em **processamento local, privacidade e segu
 
 ## ⚙️ Como executar
 
+### Jeito mais fácil (Windows)
+
+1. Instale o **Python 3.11 ou mais novo** em [python.org/downloads](https://www.python.org/downloads/). Na primeira tela do instalador, marque **"Add python.exe to PATH"**. Isso só é feito uma vez.
+2. Baixe o BI Knife na página de [Releases](https://github.com/frncisc0/Projeto_BI_Knife/releases/latest) (**Source code (zip)**) e extraia a pasta.
+3. Dê dois cliques em **`Iniciar BI Knife.bat`**.
+
+Na primeira vez, ele prepara o ambiente e instala as dependências, o que leva alguns minutos e precisa de internet. Nas próximas, o navegador abre direto em http://127.0.0.1:8000. Para encerrar, feche a janela preta. Os arquivos analisados não saem do computador.
+
+Se o Windows mostrar "O Windows protegeu o computador", clique em **Mais informações → Executar assim mesmo**: o aviso aparece para qualquer `.bat` baixado da internet.
+
+### Pelo terminal
+
 Requisitos: Windows 10/11 (ou Linux/macOS) e **Python 3.11+**.
 
 ```powershell

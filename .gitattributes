@@ -3,3 +3,6 @@ tests/golden/inputs/** binary
 test-data/** binary
 # Snapshots are compared as text; keep LF on every platform.
 tests/characterization/snapshots/*.json text eol=lf
+
+# Windows batch files need CRLF line endings, also in release ZIPs.
+*.bat text eol=crlf

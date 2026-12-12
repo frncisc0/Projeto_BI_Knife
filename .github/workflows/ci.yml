@@ -66,6 +66,32 @@ jobs:
           node-version: "22"
       - run: node --test tests/frontend/*.test.mjs
 
+  launcher:
+    name: Inicializador do Windows (.bat)
+    needs: lint
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      # Same path a user takes on the first double-click: find Python, create
+      # .venv, install the hashed lockfile and import the app. A second run must
+      # reuse the environment instead of reinstalling.
+      - name: Primeira execucao (cria .venv e instala)
+        shell: cmd
+        run: call "Iniciar BI Knife.bat" --check
+      - name: Segunda execucao (reaproveita .venv)
+        shell: cmd
+        run: call "Iniciar BI Knife.bat" --check
+      - name: Line endings CRLF
+        shell: pwsh
+        run: |
+          $bytes = [IO.File]::ReadAllBytes("Iniciar BI Knife.bat")
+          $lf = ($bytes | Where-Object { $_ -eq 10 }).Count
+          $crlf = ([Text.Encoding]::ASCII.GetString($bytes) -split "`r`n").Count - 1
+          if ($lf -ne $crlf) { throw "Iniciar BI Knife.bat precisa de CRLF ($crlf de $lf linhas)" }
+
   audit:
     name: Auditoria de dependências
     runs-on: ubuntu-latest
