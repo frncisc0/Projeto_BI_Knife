@@ -1,12 +1,19 @@
 # Changelog
 
-## [Não lançado] — rumo à 3.1.0 (Fundação)
+## 3.1.0 — 2026-12-12 (Fundação)
+
+Versão de engenharia: o diagnóstico continua o mesmo, mas o código ficou mais fácil e seguro de mudar, e a ferramenta ficou mais fácil de instalar.
 
 ### Adicionado
+- **`Iniciar BI Knife.bat`**: dois cliques para usar no Windows, sem terminal. Na primeira vez, encontra o Python 3.11+ instalado, cria o ambiente em `.venv` e instala as dependências do lockfile com verificação de hash; depois, inicia o servidor só em `127.0.0.1` e abre o navegador quando ele responde. Se o BI Knife já estiver aberto, só abre o navegador. Reinstala as dependências sozinho quando o lockfile muda. Sem Python, explica como instalar e abre o site oficial. `BI_KNIFE_PORT` troca a porta. A CI roda o arquivo de verdade no Windows a cada pull request.
 - **Exportar Markdown** (botão na tela de resultados e `POST /api/report-markdown`): um dossiê da estrutura dos dados pronto para colar em uma IA (ChatGPT, Claude, Gemini, Copilot) e pedir ajuda para montar o dashboard. Inclui instruções para a IA, tabelas e colunas (tipo, papel, % preenchido, cardinalidade, chaves), relacionamentos com % de correspondência, problemas de qualidade, modelo semântico, KPIs, perguntas e páginas sugeridas. **Não contém valores de células, nomes de categorias, exemplos nem estatísticas dos valores**; colunas pessoais aparecem marcadas com 🔒. Com cerca de 2 mil tokens para dois arquivos, ocupa uma fração do JSON (~28 mil).
 
 ### Alterado
 - **A interface sempre pergunta se a primeira linha de um CSV é cabeçalho**, e não só quando a detecção tem dúvida. Um cabeçalho errado renomeia todas as colunas sem aviso. Quando a detecção é confiante, o diálogo mostra as colunas encontradas (até 8) para confirmar. Confirmar o que já foi detectado não refaz a análise; mudar a resposta reanalisa o lote inteiro, preservando os relacionamentos entre arquivos. Planilhas Excel não são perguntadas: a linha de cabeçalho é detectada em cada aba e pode estar abaixo de um título. A pergunta não aparece quando o cabeçalho é escolhido nas opções de importação. Lógica em `frontend/js/header_choice.js`, com testes em `tests/frontend/header_choice.test.mjs`.
+
+- **Configurações validadas na inicialização** (`app/core/config.py`, pydantic-settings). As variáveis `BI_*` continuam as mesmas, mas um valor inválido (`BI_MAX_FILE_SIZE_MB=cem`, `0`, um percentil acima de 100, `BI_ENABLE_SAMPLING=talvez`) agora impede o servidor de iniciar com uma mensagem que nomeia a configuração, em vez de falhar no meio de uma análise. `BI_ENABLE_SAMPLING` passa a aceitar também `1/0`, `yes/no` e `on/off`, e recusa outros valores (antes, qualquer valor diferente de `true` desligava a amostragem). Versão, extensões permitidas e pasta do frontend deixam de ser configuráveis por ambiente. Nova dependência: `pydantic-settings`.
+
+- **Logs gravados em arquivo local, com filtro de privacidade** (`app/core/logging_setup.py`). Ficam em `%LOCALAPPDATA%\BIKnife\logs\bi-knife.log` no Windows, com rotação (3 × 1 MB); `BI_LOG_DIR` muda a pasta e `BI_LOG_TO_FILE=false` desliga. O filtro vale para tudo o que chega ao log, inclusive pandas e uvicorn: dos rastreamentos de erro fica só o tipo da exceção, e e-mails, CPF, CNPJ, telefones e caminhos são substituídos. Teste canário: `tests/security/test_log_privacy.py`.
 
 ### Corrigido
 - **CSV de uma coluna com vírgula decimal era recusado:** o Excel BR salva uma planilha de uma coluna sem nenhum delimitador, então a vírgula decimal (`10,5`) era confundida com separador de colunas e o arquivo era rejeitado como "estrutura inconsistente". Agora, quando as únicas vírgulas do arquivo estão entre dígitos e há no máximo uma por linha, o arquivo é lido como uma coluna com decimal `,`. CSVs realmente desalinhados continuam sendo recusados. Teste: `test_single_column_csv_with_decimal_comma_is_not_split_on_the_comma`.
@@ -15,6 +22,9 @@
 - **Relacionamentos entre arquivos sumiam depois do diálogo de cabeçalho:** ao responder "a primeira linha é cabeçalho", a interface reanalisava só aquele arquivo, isolado. Agora reanalisa o lote inteiro com uma escolha por arquivo (`header_modes`), mantendo relações como `clientes.cliente_id → vendas.cliente_id`.
 
 ### Interno
+- **Camadas com fronteiras verificadas:** a orquestração do lote (validação, análise, orçamento de relacionamentos, relacionamentos entre arquivos e nota de integridade) saiu de `routes.py` para o caso de uso `BatchAnalysis` (`app/services/batch_analysis_service.py`); a API ficou só com HTTP. `tests/architecture/test_layers.py` impede que a interface importe o domínio diretamente, que o domínio importe serviços e que algo fora da interface importe FastAPI. Mapa das camadas em `docs/03_ARQUITETURA.md`.
+- **Lockfiles com hashes** (`requirements.lock` e `requirements-dev.lock`, gerados com `uv pip compile --universal`): versões exatas e hashes para Windows e Linux. A CI e o README passam a instalar com `--require-hashes`, e a auditoria de vulnerabilidades roda sobre o lock. Como atualizar: seção "Dependências" do README.
+- Decisões de arquitetura registradas em `docs/adr/` (ADR-001 a 013), cada uma com contexto, alternativas, consequências e situação atual. Inclui a decisão de sempre perguntar o cabeçalho do CSV (ADR-013).
 - `_analyze_batch_impl` (lote de arquivos) decomposta de 122 para 30 linhas: análise de um arquivo, anexação dos relacionamentos e estado do lote em funções próprias. A validação da requisição, que era copiada em `/analyze-batch` e `/analyze-progress`, ficou em um só lugar.
 - `render_pdf_report` decomposta de 325 para 31 linhas: uma função por seção do PDF. O texto dos PDFs do conjunto-ouro ficou idêntico ao de antes.
 - `build_human_summary` decomposta de 89 para 21 linhas.

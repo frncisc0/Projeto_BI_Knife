@@ -12,7 +12,7 @@
 | Importação segura | Extensão por lista branca; OOXML validado (DTD/ENTITY, zip bomb, `.rels`); `openpyxl` sem VBA nem links | 🟢 Acima da média |
 | Arquivos malformados | CSV com largura inconsistente rejeitado; XLSX corrompido rejeitado; falha por aba isolada | 🟢 |
 | Tratamento de erros | Mensagens genéricas; só o tipo da exceção nos logs | 🟢 |
-| Logs sem dados sensíveis | Testado | 🟢, mas só no console |
+| Logs sem dados sensíveis | Testado, inclusive no arquivo de log (teste canário) | 🟢 |
 | Integridade do original | Teste de hash antes/depois | 🟢 |
 | **Dados sensíveis no relatório** | Detecção só por cpf/cnpj/telefone/email/rg/documento | 🔴 **Abaixo do que o SECURITY.md promete (D2)** |
 | Memória | Upload inteiro em `bytes` + texto decodificado + DataFrame; lote com progresso guarda tudo | 🟠 Risco com arquivos de 100 MB e lotes de 500 MB |
@@ -26,7 +26,7 @@
 | Planilha maliciosa | Macro, DDE, link externo, XXE, zip bomb | Validação OOXML + openpyxl read-only | Manter; adicionar fuzzing no CI |
 | CSV malicioso | Fórmula injetada (`=HYPERLINK(...)`) que executa **quando o arquivo limpo exportado** for aberto no Excel | n/a (não há exportação de dados hoje) | **Ao exportar CSV/XLSX, neutralizar células iniciadas por `= + - @`** (CSV injection) |
 | Vazamento por relatório | Relatório compartilhado contém salários e nomes | Parcial (D2) | Política de privacidade baseada em classificação de colunas + teste canário |
-| Vazamento por log | Exceção do pandas inclui conteúdo da linha | Só o tipo é logado | Manter; filtro de log anti-PII como segunda camada |
+| Vazamento por log | Exceção do pandas inclui conteúdo da linha | Só o tipo é logado + filtro anti-PII (v3.1.0) | ✅ Feito |
 | Página maliciosa no navegador | DNS rebinding, CSRF para `127.0.0.1:porta` | Nenhuma | Porta aleatória + token de sessão + `TrustedHostMiddleware` + checagem de `Origin` |
 | Outro usuário da mesma máquina | Acessa a porta local | Nenhuma | Token de sessão (passado à janela pelo launcher) |
 | Temporários esquecidos | Cópia de dados em `%TEMP%` após crash | n/a | Pasta própria + limpeza ao fechar **e** na inicialização seguinte; permissões só para o usuário |

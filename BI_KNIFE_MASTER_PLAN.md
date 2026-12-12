@@ -143,6 +143,7 @@ Roadmap detalhado: [`docs/08_ROADMAP.md`](docs/08_ROADMAP.md) · Backlog (50 ite
 | [`docs/12_DEPLOYMENT.md`](docs/12_DEPLOYMENT.md) | Como rodar hoje, empacotamento, release | DEPLOYMENT.md |
 | [`docs/13_CONTRIBUTING.md`](docs/13_CONTRIBUTING.md) | Fluxo, commits, Definition of Done | CONTRIBUTING.md |
 | [`docs/14_AVALIACAO_ESTRATEGICA.md`](docs/14_AVALIACAO_ESTRATEGICA.md) | As 10 perguntas estratégicas | (avaliação) |
+| [`docs/adr/`](docs/adr/README.md) | Registros de decisão (ADR-001 a 013), com a situação de cada uma | (ADRs) |
 
 **Sobre os nomes dos arquivos:** usei prefixos numéricos em vez dos nomes em maiúsculas do briefing por dois motivos. (1) `docs/ARCHITECTURE.md` e `docs/ROADMAP.md` **colidiriam no Windows** com os arquivos existentes `docs/architecture.md` e `docs/roadmap.md`, porque o sistema de arquivos não diferencia maiúsculas de minúsculas. (2) A numeração dá a ordem de leitura. Nenhum arquivo existente foi alterado ou apagado.
 

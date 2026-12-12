@@ -93,7 +93,22 @@ sequenceDiagram
 - O **mesmo pipeline** gera 3 coisas: o dado corrigido (via DuckDB), o **script M** equivalente e o **log de transformações** para o relatório.
 - Desfazer = remover a operação e reaplicar. O original **nunca** é aberto para escrita.
 
+## Camadas (em vigor desde a v3.1.0)
+
+As dependências apontam para dentro. A regra é verificada a cada execução dos testes por `tests/architecture/test_layers.py`.
+
+| Camada | Pacotes | Responsabilidade | Pode importar |
+|---|---|---|---|
+| Interface | `app/main.py`, `app/api` | HTTP: formulários, leitura dos uploads com limites, códigos de erro | aplicação, core; do domínio só `security` (checagem do upload) e `ai` |
+| Aplicação | `app/services` | Casos de uso (`analyze_file`, `BatchAnalysis`) e geração de relatórios | domínio, core |
+| Domínio | `analyzers`, `semantic`, `insights`, `blueprint`, `structure`, `models`, `security`, `ai` | Regras e heurísticas, sem HTTP | core |
+| Core | `app/core` | Configuração, logs, exceções, normalização de texto | nada do app |
+
+Só a interface importa FastAPI/Starlette. Os nomes de pasta continuam os atuais; a renomeação para `application/` e `domain/` da estrutura-alvo abaixo fica para quando o código migrar para `src/` (o teste já impõe as fronteiras, que é o que importa).
+
 ## 4. Justificativa das decisões (ADRs resumidos)
+
+Os registros completos, com a situação de cada decisão, estão em [`docs/adr/`](adr/README.md). A numeração dos arquivos segue a tabela de decisões do MASTER PLAN.
 
 | ADR | Decisão | Alternativas consideradas | Justificativa |
 |---|---|---|---|
