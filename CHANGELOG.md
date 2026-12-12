@@ -7,6 +7,7 @@
 
 ### Corrigido
 - **CSV de uma coluna com vírgula decimal era recusado:** o Excel BR salva uma planilha de uma coluna sem nenhum delimitador, então a vírgula decimal (`10,5`) era confundida com separador de colunas e o arquivo era rejeitado como "estrutura inconsistente". Agora, quando as únicas vírgulas do arquivo estão entre dígitos e há no máximo uma por linha, o arquivo é lido como uma coluna com decimal `,`. CSVs realmente desalinhados continuam sendo recusados. Teste: `test_single_column_csv_with_decimal_comma_is_not_split_on_the_comma`.
+- **Colunas de indicador com acento viravam chave de relacionamento:** `índice_preço` era sugerido como relacionamento de confiança alta, enquanto `indice_preco` era corretamente descartado. Os nomes passaram a ser comparados sem acento, e `código_produto` × `codigo_produto` agora contam como o mesmo nome. Testes: `tests/unit/test_relationship_names.py`.
 - **Relacionamentos entre arquivos sumiam depois do diálogo de cabeçalho:** ao responder "a primeira linha é cabeçalho", a interface reanalisava só aquele arquivo, isolado. Agora reanalisa o lote inteiro com uma escolha por arquivo (`header_modes`), mantendo relações como `clientes.cliente_id → vendas.cliente_id`.
 
 ### Interno
