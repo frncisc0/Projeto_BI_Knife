@@ -1,12 +1,12 @@
-import re
-import unicodedata
 
 import pandas as pd
 
 from app.analyzers.date_parsing import parse_dates
 from app.analyzers.statistics_analyzer import numeric_values
+from app.core.text import tokens
 
-IDENTIFIER_TERMS = ("id", "codigo", "código", "chave", "contrato", "numero", "número", "cpf", "cnpj", "pedido", "processo")
+# Term sets are matched against accent-folded tokens (app.core.text.tokens), so they hold unaccented words.
+IDENTIFIER_TERMS = frozenset({"id", "codigo", "chave", "contrato", "numero", "cpf", "cnpj", "pedido", "processo"})
 SEMANTIC_IDENTIFIER_TERMS = {"id", "codigo", "cod", "chave", "contrato", "cpf", "cnpj", "pedido", "sku", "registro", "matricula"}
 MEASURE_TERMS = {
     "custo", "valor", "risco", "faturamento", "salario", "encargo", "retencao", "garantia", "passivo",
@@ -42,17 +42,15 @@ _BANK_CONTEXT = {"bancaria", "bancario", "banco", "bank", "corrente", "poupanca"
 def sensitivity_details(column_name: str, series: pd.Series | None = None, physical: str | None = None,
                         inferred: str | None = None, role: str | None = None,
                         confidence: str | None = None) -> tuple[str | None, str | None, str]:
-    normalized = unicodedata.normalize("NFKD", column_name.casefold())
-    normalized = "".join(char for char in normalized if not unicodedata.combining(char))
-    tokens = set(re.findall(r"[a-z0-9]+", normalized))
+    name_tokens = tokens(column_name)
     for category, terms in SENSITIVE_NAME_CATEGORIES.items():
-        if tokens & terms:
+        if name_tokens & terms:
             return f"O nome da coluna identifica diretamente um dado pessoal ({category}).", category, "high"
     name_terms, name_category = _AMBIGUOUS_PERSONAL_TERMS["nome"]
-    if tokens & name_terms and (tokens <= name_terms | {"de", "do", "da"} or tokens & _PERSONAL_CONTEXT):
+    if name_tokens & name_terms and (name_tokens <= name_terms | {"de", "do", "da"} or name_tokens & _PERSONAL_CONTEXT):
         return f"O nome da coluna indica um dado pessoal ({name_category}).", name_category, "high"
     account_terms, account_category = _AMBIGUOUS_PERSONAL_TERMS["conta"]
-    if tokens & account_terms and tokens & _BANK_CONTEXT:
+    if name_tokens & account_terms and name_tokens & _BANK_CONTEXT:
         return f"O nome da coluna indica um dado pessoal ({account_category}).", account_category, "high"
     # Content-pattern detection is limited to e-mail text. Numeric formatting alone
     # cannot distinguish phone/document identifiers from amounts, ranks, or scores.
@@ -173,13 +171,11 @@ def semantic_role(series: pd.Series, column_name: str, inferred_type: str) -> tu
     values = series.dropna()
     if values.empty:
         return "unknown", "low"
-    normalized_name = unicodedata.normalize("NFKD", column_name.casefold())
-    normalized_name = "".join(char for char in normalized_name if not unicodedata.combining(char))
-    tokens = set(re.findall(r"[a-z0-9]+", normalized_name))
-    quantity_context = bool(tokens & {"quantidade", "qtd", "colaborador", "colaboradores"})
-    identifier_hint = bool(tokens & SEMANTIC_IDENTIFIER_TERMS) or ("numero" in tokens and not quantity_context)
-    measure_hint = bool(tokens & MEASURE_TERMS)
-    category_hint = bool(tokens & CATEGORY_TERMS)
+    name_tokens = tokens(column_name)
+    quantity_context = bool(name_tokens & {"quantidade", "qtd", "colaborador", "colaboradores"})
+    identifier_hint = bool(name_tokens & SEMANTIC_IDENTIFIER_TERMS) or ("numero" in name_tokens and not quantity_context)
+    measure_hint = bool(name_tokens & MEASURE_TERMS)
+    category_hint = bool(name_tokens & CATEGORY_TERMS)
 
     if "data/hora" in inferred_type:
         return "datetime", "medium"
@@ -242,5 +238,4 @@ def _numeric_compatibility(values: pd.Series) -> float:
 
 
 def _has_identifier_term(name: str) -> bool:
-    tokens = set(re.findall(r"[a-z0-9]+", name))
-    return bool(tokens & set(IDENTIFIER_TERMS))
+    return bool(tokens(name) & IDENTIFIER_TERMS)
