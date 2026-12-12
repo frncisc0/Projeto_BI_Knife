@@ -95,6 +95,8 @@ sequenceDiagram
 
 ## 4. Justificativa das decisões (ADRs resumidos)
 
+Os registros completos, com a situação de cada decisão, estão em [`docs/adr/`](adr/README.md). A numeração dos arquivos segue a tabela de decisões do MASTER PLAN.
+
 | ADR | Decisão | Alternativas consideradas | Justificativa |
 |---|---|---|---|
 | **01** | **Manter Python + FastAPI** | Flask; chamar Python direto por IPC | Já funciona; validação Pydantic; OpenAPI útil para testes. Não há ganho em trocar |
