@@ -1,3 +1,4 @@
+import { headerModesToApply, headerQuestion } from './header_choice.js';
 import { reportDownloadFilename } from './report_names.js';
 
 const input = document.querySelector('#file-input');
@@ -146,7 +147,7 @@ button.addEventListener('click', async () => {
   showStatus(`Analisando ${filesToAnalyze.length} arquivo(s) localmente. A duração depende do tamanho dos dados.`);
   try {
     const payload = await submitBatchWithProgress(filesToAnalyze, common);
-    if (common.header_mode === 'auto') await resolveAmbiguousHeaders(payload, common, filesToAnalyze);
+    if (common.header_mode === 'auto') await confirmHeaders(payload, common, filesToAnalyze);
     renderBatch(payload);
     const succeeded = payload.results.filter(item => item.analysis && item.analysis.status !== 'failed').length;
     const failed = payload.results.length - succeeded;
@@ -218,8 +219,14 @@ function updateProgress(state) {
   progressCard.dataset.status = state.status || 'running';
 }
 
-function chooseHeader(filename) {
-  document.querySelector('#header-choice-file').textContent = filename;
+function chooseHeader(question) {
+  document.querySelector('#header-choice-file').textContent = question.filename;
+  const detected = question.columns.join(', ') + (question.moreColumns ? ` e mais ${question.moreColumns}` : '');
+  document.querySelector('#header-choice-reason').textContent = question.ambiguous
+    ? 'Não foi possível distinguir com segurança cabeçalho e dados. Como deseja interpretar a primeira linha?'
+    : `A primeira linha parece ser o cabeçalho, com as colunas: ${detected}. Ela é mesmo o cabeçalho?`;
+  // "Keep generic names" only makes sense when the first row was treated as data.
+  headerChoiceDialog.querySelector('button[value=generic]').hidden = !question.ambiguous;
   headerChoiceDialog.showModal();
   return new Promise(resolve => headerChoiceDialog.addEventListener('close', () => {
     resolve(headerChoiceDialog.returnValue === 'header' ? 'true'
@@ -227,21 +234,18 @@ function chooseHeader(filename) {
   }, { once: true }));
 }
 
-async function resolveAmbiguousHeaders(batch, options, files) {
-  // Ask about every ambiguous file first, then analyse the WHOLE batch again with
+async function confirmHeaders(batch, options, files) {
+  // Ask about the first row of every CSV, then analyse the WHOLE batch again with
   // one header choice per file. Re-analysing a single file alone would drop the
   // relationships between files (e.g. vendas.cliente_id -> clientes.cliente_id).
-  const modes = batch.results.map(() => 'auto');
-  let changed = false;
-  for (let index = 0; index < batch.results.length; index += 1) {
-    const item = batch.results[index];
-    if (!item.analysis || !item.analysis.warnings.some(warning => warning.includes('é ambígua'))) continue;
-    const choice = await chooseHeader(item.filename);
-    if (choice === null) continue;
-    modes[index] = choice;
-    changed = true;
+  const questions = batch.results.map(headerQuestion);
+  const answers = [];
+  for (const question of questions) {
+    headerChoiceDialog.returnValue = '';
+    answers.push(question ? await chooseHeader(question) : null);
   }
-  if (!changed) return;
+  const modes = headerModesToApply(questions, answers);
+  if (!modes) return;
   const corrected = await submitBatchWithProgress(files, { ...options, header_modes: JSON.stringify(modes) });
   Object.assign(batch, corrected);
 }
