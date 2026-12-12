@@ -13,6 +13,7 @@
 
 ### Interno
 - `_analyze_batch_impl` (lote de arquivos) decomposta de 122 para 30 linhas: análise de um arquivo, anexação dos relacionamentos e estado do lote em funções próprias. A validação da requisição, que era copiada em `/analyze-batch` e `/analyze-progress`, ficou em um só lugar.
+- `render_pdf_report` decomposta de 325 para 31 linhas: uma função por seção do PDF. O texto dos PDFs do conjunto-ouro ficou idêntico ao de antes.
 - `build_human_summary` decomposta de 89 para 21 linhas.
 - Leitura de arquivos decomposta: `read_tables` (101 → 25 linhas) e `_read_xlsx` (94 → 22) separam leitura de aba, amostragem de linhas, contagem e amostragem do CSV.
 - `build_semantic_model` decomposta de 104 para 18 linhas (classificação de cada coluna, tabela semântica, relacionamentos, domínios de negócio).
