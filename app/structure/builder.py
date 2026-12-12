@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import re
-import unicodedata
 from typing import Any
 
+from app.core.text import fold
 from app.models.analysis_models import FileAnalysis, TableAnalysis
 from app.models.discovery_models import (
     SemanticModel,
@@ -28,9 +28,7 @@ ROLE_LABELS = {
 def normalize_column_name(name: str) -> str:
     """Normalize common naming styles as a clue, without changing the source label."""
     name = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", name)
-    normalized = unicodedata.normalize("NFKD", name.casefold())
-    normalized = "".join(char for char in normalized if not unicodedata.combining(char))
-    tokens = re.findall(r"[a-z0-9]+", normalized)
+    tokens = re.findall(r"[a-z0-9]+", fold(name))
     aliases = {"cod": "id", "codigo": "id", "identificador": "id", "dt": "data"}
     tokens = [aliases.get(token, token) for token in tokens]
     return " ".join(sorted(tokens))

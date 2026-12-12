@@ -55,11 +55,9 @@ def _dedupe_final(items):
     return sorted(best.values(), key=lambda item: (-item.relevance_score, item.id))
 
 
-def build_dashboard_blueprint(semantic: SemanticModel, insights: InsightsBlock, kpis: KpisBlock,
-                              human_summary: HumanCenteredSummary | None = None) -> DashboardBlueprint:
-    """Arrange the already scored and deduplicated insights into a compact dashboard plan."""
-    eligible = [item for item in _dedupe_final(insights.items) if item.priority in {"high", "medium"}]
-    eligible.sort(key=lambda item: (-item.relevance_score, item.id))
+def _executive_selection(eligible: list, kpis: KpisBlock,
+                         human_summary: HumanCenteredSummary | None) -> tuple[list, list[dict]]:
+    """Insights and KPIs for the overview page; no insights when they would not justify the page."""
     if human_summary is not None:
         summarized_ids = {item.get("insight_id") for item in human_summary.key_findings}
         executive = [item for item in eligible if item.id in summarized_ids][:5]
@@ -71,26 +69,29 @@ def build_dashboard_blueprint(semantic: SemanticModel, insights: InsightsBlock, 
     )[:6]
     create_executive = bool(executive) and (len(executive) >= 2 or any(item.priority == "high" for item in executive)
                                             or bool(kpi_candidates))
-    if not create_executive:
-        executive = []
-    placed_ids = {item.id for item in executive}
-    pages: list[dict] = []
+    return (executive if create_executive else []), kpi_candidates
 
+
+def _objective(semantic: SemanticModel) -> str:
     domains = [_DOMAIN_LABELS.get(domain, domain) for domain in semantic.business_domains]
     if domains:
-        objective = "Acompanhar análises relacionadas a " + ", ".join(domains) + ", conforme os sinais encontrados nos nomes e papéis dos campos."
-    else:
-        objective = "Acompanhar indicadores e explorar as oportunidades analíticas sustentadas pelos dados."
-    if create_executive:
-        pages.append({
-            "name": "Visão Geral",
-            "purpose": "Apresentar os principais indicadores e perguntas analíticas em uma leitura inicial.",
-            "visuals": [item.model_dump(mode="json") for item in executive],
-            "kpis": [],
-            "insight_ids": [item.id for item in executive],
-            "rationale": "Reúne as análises finais de maior relevância, sem repetir gráficos em outras páginas.",
-        })
+        return "Acompanhar análises relacionadas a " + ", ".join(domains) + ", conforme os sinais encontrados nos nomes e papéis dos campos."
+    return "Acompanhar indicadores e explorar as oportunidades analíticas sustentadas pelos dados."
 
+
+def _overview_page(executive: list) -> dict:
+    return {
+        "name": "Visão Geral",
+        "purpose": "Apresentar os principais indicadores e perguntas analíticas em uma leitura inicial.",
+        "visuals": [item.model_dump(mode="json") for item in executive],
+        "kpis": [],
+        "insight_ids": [item.id for item in executive],
+        "rationale": "Reúne as análises finais de maior relevância, sem repetir gráficos em outras páginas.",
+    }
+
+
+def _topical_pages(eligible: list, placed_ids: set[str]) -> list[dict]:
+    """Up to four pages of insights grouped by a common dimension or measure; updates placed_ids."""
     groups: dict[str, list] = defaultdict(list)
     group_labels: dict[str, str] = {}
     for item in eligible:
@@ -100,7 +101,7 @@ def build_dashboard_blueprint(semantic: SemanticModel, insights: InsightsBlock, 
         groups[key].append(item)
         group_labels[key] = label
 
-    topical_count = 0
+    pages: list[dict] = []
     for key, items in sorted(groups.items(), key=lambda pair: (-len(pair[1]), pair[0])):
         # A single medium-priority chart is not enough to justify a dedicated page.
         if len(items) < 2 and not any(item.priority == "high" for item in items):
@@ -119,14 +120,13 @@ def build_dashboard_blueprint(semantic: SemanticModel, insights: InsightsBlock, 
             "insight_ids": page_ids,
             "rationale": f"Os insights foram agrupados pelo tema comum: {group_labels[key]}.",
         })
-        topical_count += 1
-        if topical_count >= 4:
+        if len(pages) >= 4:
             break
+    return pages
 
-    if pages and pages[0]["name"] == "Visão Geral":
-        pages[0]["kpis"] = kpi_candidates
 
-    # Filters must be relevant to a selected insight, nontechnical, and reasonably sized.
+def _filters(semantic: SemanticModel, eligible: list) -> list[dict]:
+    """Filters must be relevant to a selected insight, nontechnical, and reasonably sized."""
     referenced_dimensions = {
         (ref.get("table"), ref.get("column"))
         for item in eligible[:24]
@@ -143,7 +143,11 @@ def build_dashboard_blueprint(semantic: SemanticModel, insights: InsightsBlock, 
         filters.append({"table": field.table, "column": field.name})
         if len(filters) == 8:
             break
+    return filters
 
+
+def _interactions(semantic: SemanticModel) -> list[dict]:
+    """Cross-filtering between visuals of tables joined by a high-confidence relationship."""
     interactions = []
     seen_relationships = set()
     for relation in semantic.relationships:
@@ -160,6 +164,20 @@ def build_dashboard_blueprint(semantic: SemanticModel, insights: InsightsBlock, 
             "target": f"{relation.get('target_table')}.{relation.get('target_column')}",
             "reason": relation.get("reason", "Relação de alta confiança identificada na análise."),
         })
+    return interactions
+
+
+def build_dashboard_blueprint(semantic: SemanticModel, insights: InsightsBlock, kpis: KpisBlock,
+                              human_summary: HumanCenteredSummary | None = None) -> DashboardBlueprint:
+    """Arrange the already scored and deduplicated insights into a compact dashboard plan."""
+    eligible = [item for item in _dedupe_final(insights.items) if item.priority in {"high", "medium"}]
+    eligible.sort(key=lambda item: (-item.relevance_score, item.id))
+    executive, kpi_candidates = _executive_selection(eligible, kpis, human_summary)
+    placed_ids = {item.id for item in executive}
+    pages = [_overview_page(executive)] if executive else []
+    pages += _topical_pages(eligible, placed_ids)
+    if pages and pages[0]["name"] == "Visão Geral":
+        pages[0]["kpis"] = kpi_candidates
 
     warnings = list(semantic.semantic_warnings)
     if not pages:
@@ -173,16 +191,16 @@ def build_dashboard_blueprint(semantic: SemanticModel, insights: InsightsBlock, 
     dashboard_insights = [item_id for page in pages for item_id in page.get("insight_ids", [])]
     return DashboardBlueprint(
         title="Dashboard recomendado",
-        objective=objective,
+        objective=_objective(semantic),
         recommended_pages=pages,
         kpis=kpi_candidates,
         insights=dashboard_insights,
-        filters=filters,
+        filters=_filters(semantic, eligible),
         dimensions=[{"table": item.table, "name": item.name, "confidence": item.confidence} for item in semantic.dimensions],
         measures=[{"table": item.table, "name": item.name, "format": item.format or "number",
                    "confidence": item.confidence} for item in semantic.measures],
         warnings=list(dict.fromkeys(warnings)),
         audience="Equipe que acompanha os dados; um público de negócio mais específico não pode ser inferido com segurança.",
         design_rationale=rationale,
-        interactions=interactions,
+        interactions=_interactions(semantic),
     )

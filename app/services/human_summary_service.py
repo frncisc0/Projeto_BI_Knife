@@ -144,13 +144,7 @@ def _why_item(item: Any) -> str:
     return "A análise sugeriu isso porque " + " e ".join(parts) + "."
 
 
-def build_human_summary(
-    analysis: FileAnalysis,
-    semantic: SemanticModel,
-    insights: InsightsBlock,
-    kpis: KpisBlock,
-) -> HumanCenteredSummary:
-    """Translate existing analysis blocks into a compact, evidence-linked user summary."""
+def _executive_summary(analysis: FileAnalysis) -> str:
     sheet_count = len(analysis.tables)
     column_count = sum(table.columns_analyzed or table.columns for table in analysis.tables)
     evaluated_rows = sum(table.rows_analyzed for table in analysis.tables)
@@ -164,7 +158,10 @@ def build_human_summary(
     executive = f"Analisamos {sheet_count} aba(s), {column_count} colunas e {records_text}."
     if analysis.status == "partial":
         executive += " Parte do arquivo não pôde ser processada por completo."
+    return executive
 
+
+def _quality_overview(analysis: FileAnalysis) -> tuple[str, list[dict[str, Any]]]:
     quality = analysis.quality
     quality_summary = QUALITY_TEXT.get(quality.classification, "A qualidade foi avaliada pelas verificações disponíveis.")
     quality_summary += f" Resultado geral: {quality.score:.1f}/100."
@@ -177,7 +174,10 @@ def build_human_summary(
     if quality.integrity_assessed and quality.integrity_pct is not None:
         components.append({"name": "Integridade", "value": quality.integrity_pct,
                            "description": "Compatibilidade entre campos relacionados."})
+    return quality_summary, components
 
+
+def _what_was_found(semantic: SemanticModel) -> list[str]:
     domains = [DOMAIN_TEXT.get(domain, domain) for domain in semantic.business_domains]
     what_was_found: list[str] = []
     if domains:
@@ -194,9 +194,11 @@ def build_human_summary(
         what_was_found.append("Há campos de data, mas nenhum atende aos critérios atuais para uma análise de evolução confiável.")
     if semantic.relationships:
         what_was_found.append(f"Também foram encontradas {len(semantic.relationships)} relação(ões) potencial(is) entre tabelas.")
+    return what_was_found
 
-    eligible = [item for item in insights.items if item.priority in {"high", "medium"}]
-    findings = [{
+
+def _key_findings(eligible: list) -> list[dict[str, Any]]:
+    return [{
         "id": item.id,
         "title": item.business_question or item.title,
         "description": _finding_explanation(item),
@@ -207,7 +209,9 @@ def build_human_summary(
         "warnings": list(item.warnings),
     } for item in eligible[:6]]
 
-    attention = _attention_points(analysis, semantic, insights)
+
+def _opportunities(eligible: list) -> list[dict[str, Any]]:
+    """Up to 12 prioritized insights grouped by analysis type."""
     grouped: dict[str, dict[str, Any]] = {}
     for item in eligible[:12]:
         category = TYPE_TEXT.get(item.type, "Análises")
@@ -220,17 +224,30 @@ def build_human_summary(
             "description": _finding_explanation(item),
             "why": _why_item(item),
         })
-    opportunities = list(grouped.values())
-    dashboard_summary = ("As análises e os indicadores priorizados podem ser organizados em uma proposta de dashboard."
-                         if eligible else "Ainda não há evidência suficiente para recomendar um dashboard.")
+    return list(grouped.values())
+
+
+def build_human_summary(
+    analysis: FileAnalysis,
+    semantic: SemanticModel,
+    insights: InsightsBlock,
+    kpis: KpisBlock,
+) -> HumanCenteredSummary:
+    """Translate existing analysis blocks into a compact, evidence-linked user summary."""
+    executive = _executive_summary(analysis)
+    quality_summary, components = _quality_overview(analysis)
+    eligible = [item for item in insights.items if item.priority in {"high", "medium"}]
+    findings = _key_findings(eligible)
     if not findings:
         executive += " Não foram encontradas análises com evidência suficiente para destacar como prioritárias."
-
+    dashboard_summary = ("As análises e os indicadores priorizados podem ser organizados em uma proposta de dashboard."
+                         if eligible else "Ainda não há evidência suficiente para recomendar um dashboard.")
     return HumanCenteredSummary(
         title="Resumo da análise", executive_summary=executive,
         data_quality_summary=quality_summary, quality_components=components,
-        what_was_found=what_was_found, key_findings=findings,
-        attention_points=attention, analysis_opportunities=opportunities,
+        what_was_found=_what_was_found(semantic), key_findings=findings,
+        attention_points=_attention_points(analysis, semantic, insights),
+        analysis_opportunities=_opportunities(eligible),
         dashboard_summary=dashboard_summary, technical_details_available=True,
     )
 

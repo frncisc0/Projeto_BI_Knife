@@ -4,6 +4,7 @@ import re
 from typing import Any
 
 from app.core.text import fold
+from app.core.text import tokens as name_tokens
 from app.models.analysis_models import FileAnalysis
 from app.models.discovery_models import CalculationCandidate, Insight, InsightsBlock, KpisBlock, SemanticModel
 
@@ -44,12 +45,8 @@ def _priority(score: int, confidence: str = "high", warnings=(), dimensions=(), 
     return "medium" if score >= 52 and confidence != "low" else "low"
 
 
-def _tokens(value: str) -> set[str]:
-    return set(re.findall(r"[a-z0-9]+", fold(value)))
-
-
 def _dimension_strength(name: str) -> int:
-    tokens = _tokens(name)
+    tokens = name_tokens(name)
     strong = {"empresa", "contratada", "fornecedor", "contrato", "diretoria", "gerencia", "gestor",
               "status", "vigencia", "funcao", "regiao", "unidade", "departamento", "categoria"}
     weak = {"coluna", "campo", "auxiliar", "observacao", "sequencia", "ordem", "linha", "indice", "flag"}
@@ -63,7 +60,7 @@ def _dimension_strength(name: str) -> int:
 
 
 def _measure_strength(name: str, format: str | None = None, table: str = "") -> int:
-    tokens = _tokens(name)
+    tokens = name_tokens(name)
     strong = {"risco", "passivo", "cobertura", "coberto", "descoberto", "garantia", "custo", "valor",
               "processo", "faturamento", "receita", "despesa", "folha", "rescisao", "saldo", "total",
               "montante", "prejuizo", "pagamento", "quantidade", "volume", "percentual", "taxa"}
@@ -73,7 +70,7 @@ def _measure_strength(name: str, format: str | None = None, table: str = "") -> 
     if tokens & strong:
         return 3
     # Type/format and table labels provide supporting evidence when the measure name is generic.
-    context_tokens = _tokens(table)
+    context_tokens = name_tokens(table)
     context = {"risco", "financeiro", "financeira", "contrato", "venda", "pedido", "faturamento", "folha"}
     if (format or "").casefold() in {"currency", "percentage"} or context_tokens & context:
         return 2
@@ -271,13 +268,11 @@ def _calculation_candidates(model: SemanticModel) -> list[CalculationCandidate]:
     return candidates
 
 
-def discover_insights(model: SemanticModel, quality_score: float = 100,
-                      analysis: FileAnalysis | None = None) -> tuple[InsightsBlock, KpisBlock]:
-    """Create explainable suggestions from semantic metadata, without cell values or file reads."""
+def _measure_kpis(model: SemanticModel, analysis: FileAnalysis | None,
+                  quality_score: float) -> tuple[list[Insight], list[dict[str, Any]]]:
+    """One KPI card (and KPI insight) per semantic measure."""
     insights: list[Insight] = []
     kpis: list[dict[str, Any]] = []
-    calculations = _calculation_candidates(model)
-
     for table in model.tables:
         for measure in table.measures:
             confidence = measure.confidence
@@ -298,116 +293,145 @@ def discover_insights(model: SemanticModel, quality_score: float = 100,
                         f"{measure.completeness_pct if measure.completeness_pct is not None else 'não informado'}%. "
                         "O score também considera a relevância semântica do nome e a qualidade geral dos dados."),
             ))
+    return insights, kpis
 
-    if analysis is not None:
-        semantic_measures = {(field.table, field.name): field for field in model.measures}
-        for table in analysis.tables:
-            for column in table.column_analyses:
-                if column.sensitive:
-                    continue
-                measure = semantic_measures.get((table.name, column.name))
-                for anomaly in column.anomalies:
-                    confidence = measure.confidence if measure else "medium"
-                    warnings = ["Anomalia estatística é um sinal para revisão e não confirma erro de negócio."]
-                    anomaly_fields = [measure] if measure else []
-                    warnings.extend(_quality_warnings(anomaly_fields, analysis))
-                    score = _relevance_score("outlier", [], [measure] if measure else [], [], confidence,
-                                             warnings, quality_score)
-                    insights.append(_insight(
-                        "outlier", f"Revisar anomalias em {column.name}",
-                        f"Quais ocorrências de {column.name} merecem investigação?",
-                        measures=[measure] if measure else [], visual="boxplot/tabela de revisão",
-                        confidence=confidence, priority=_priority(score), relevance_score=score,
-                        evidence=[f"O AnalysisResult registrou {anomaly.count} ocorrência(s) pelo método {anomaly.method}.",
-                                  anomaly.description],
-                        reason="Sugestão criada somente porque o AnalysisResult contém evidência estatística para esta coluna.",
-                        warnings=warnings,
-                    ))
 
-    for table in model.tables:
-        for dimension in table.dimensions:
-            for measure in table.measures:
-                confidence = _confidence(dimension.confidence, measure.confidence)
-                kind, visual, question = _business_question(dimension.name, measure.name)
-                pair_warnings = _quality_warnings([dimension, measure], analysis)
-                score = _relevance_score(kind, [dimension], [measure], [], confidence, pair_warnings, quality_score)
-                metric = measure.name
-                title = f"{metric} por {dimension.name}"
-                if kind == "ranking" and dimension.distinct_count is not None and dimension.distinct_count > 100:
-                    score = max(0, score - 8)
-                evidence = [f"{dimension.name} foi identificada como dimensão categórica.",
-                            f"{metric} foi identificada como medida ({measure.format or 'número'}).",
-                            f"Confiança semântica: {confidence}; preenchimento observado: dimensão {dimension.completeness_pct if dimension.completeness_pct is not None else 'não informado'}%, medida {measure.completeness_pct if measure.completeness_pct is not None else 'não informado'}%."]
-                insights.append(_insight(
-                    kind, title, question, dimensions=[dimension], measures=[measure], visual=visual,
-                    confidence=confidence, priority=_priority(score, confidence, pair_warnings, [dimension], [measure]),
-                    relevance_score=score, evidence=evidence,
-                    reason=(f"Combinação gerada porque {dimension.name} é dimensão e {metric} é medida na mesma aba. "
-                            "O nome da medida e da dimensão contribui apenas como evidência heurística, não como confirmação do contexto empresarial."),
-                    warnings=pair_warnings,
-                ))
-
-        # A bounded two-dimension segmentation helps produce richer questions without a Cartesian explosion.
-        bounded_dimensions = table.dimensions[:8]
-        for first_index, first_dimension in enumerate(bounded_dimensions):
-            for second_dimension in bounded_dimensions[first_index + 1:]:
-                for measure in table.measures[:5]:
-                    confidence = _confidence(first_dimension.confidence, second_dimension.confidence, measure.confidence)
-                    dims = [first_dimension, second_dimension]
-                    pair_warnings = _quality_warnings([*dims, measure], analysis)
-                    score = _relevance_score("segmentation", dims, [measure], [], confidence, pair_warnings, quality_score)
-                    title = f"{measure.name} por {first_dimension.name} e {second_dimension.name}"
-                    insights.append(_insight(
-                        "segmentation", title,
-                        f"Como {measure.name.lower()} varia por {first_dimension.name.lower()} e {second_dimension.name.lower()}?",
-                        dimensions=dims, measures=[measure], visual="barras agrupadas",
-                        confidence=confidence, priority=_priority(score, confidence, pair_warnings, dims, [measure]),
-                        relevance_score=score, warnings=pair_warnings,
-                        evidence=[f"{first_dimension.name} e {second_dimension.name} foram identificadas como dimensões.",
-                                  f"{measure.name} foi identificada como medida."],
-                        reason="Sugestão de segmentação baseada em duas dimensões e uma medida da mesma aba.",
-                    ))
-
-        usable_dates = [date for date in table.dates if date.temporal_support]
-        for date in usable_dates:
-            for measure in table.measures:
-                confidence = _confidence(date.confidence, measure.confidence)
-                title = f"Evolução de {measure.name} por {date.name}"
-                warning_list = []
-                normalized_date_name = fold(date.name)
-                if any(word in normalized_date_name for word in ("inicio", "fim", "admissao", "vencimento", "vigencia")):
-                    warning_list.append("Confirme se a data de vigência representa o evento temporal que se deseja acompanhar.")
-                warning_list.extend(_quality_warnings([date, measure], analysis))
-                score = _relevance_score("trend", [], [measure], [date], confidence, warning_list, quality_score)
-                insights.append(_insight(
-                    "trend", title, f"Como {measure.name.lower()} evolui ao longo de {date.name.lower()}?",
-                    measures=[measure], dates=[date], visual="linha", confidence=confidence,
-                    priority=_priority(score, confidence, warning_list, (), [measure]), relevance_score=score,
-                    evidence=[f"{date.name} tem {date.distinct_count} valores distintos em {date.temporal_periods} períodos mensais e {date.completeness_pct:.1f}% de preenchimento.",
-                              f"{measure.name} foi identificada como medida."],
-                    reason="A data tem preenchimento e cardinalidade suficientes para uma hipótese temporal; valide o significado de negócio.",
-                    warnings=warning_list,
-                ))
-
-        # Detail tables require a key candidate, and keep a bounded number of suggestions.
-        for identifier in [field for field in table.identifiers if field.role == "identifier" and field.confidence == "high"][:2]:
-            if not table.measures:
+def _anomaly_insights(model: SemanticModel, analysis: FileAnalysis | None, quality_score: float) -> list[Insight]:
+    """Outlier reviews, only where the analysis recorded statistical evidence."""
+    insights: list[Insight] = []
+    if analysis is None:
+        return insights
+    semantic_measures = {(field.table, field.name): field for field in model.measures}
+    for table in analysis.tables:
+        for column in table.column_analyses:
+            if column.sensitive:
                 continue
-            measure = table.measures[0]
-            confidence = _confidence(identifier.confidence, measure.confidence)
-            detail_warnings = _quality_warnings([identifier, measure], analysis)
-            score = _relevance_score("detail_table", [identifier], [measure], [], confidence, detail_warnings, quality_score)
-            insights.append(_insight(
-                "detail_table", f"Detalhamento de {measure.name} por {identifier.name}",
-                f"Quais registros de {identifier.name} devem ser revisados por {measure.name}?",
-                dimensions=[identifier], measures=[measure], visual="tabela detalhada", confidence=confidence,
-                priority=_priority(score, confidence, detail_warnings, [identifier], [measure]),
-                relevance_score=score, warnings=detail_warnings,
-                evidence=[f"{identifier.name} atende aos critérios atuais de identificador.",
-                          f"{measure.name} foi reconhecida como medida."],
-                reason="A combinação oferece contexto de registro; o relatório contém referências de campos, sem valores brutos.",
-            ))
+            measure = semantic_measures.get((table.name, column.name))
+            for anomaly in column.anomalies:
+                confidence = measure.confidence if measure else "medium"
+                warnings = ["Anomalia estatística é um sinal para revisão e não confirma erro de negócio."]
+                anomaly_fields = [measure] if measure else []
+                warnings.extend(_quality_warnings(anomaly_fields, analysis))
+                score = _relevance_score("outlier", [], [measure] if measure else [], [], confidence,
+                                         warnings, quality_score)
+                insights.append(_insight(
+                    "outlier", f"Revisar anomalias em {column.name}",
+                    f"Quais ocorrências de {column.name} merecem investigação?",
+                    measures=[measure] if measure else [], visual="boxplot/tabela de revisão",
+                    confidence=confidence, priority=_priority(score), relevance_score=score,
+                    evidence=[f"O AnalysisResult registrou {anomaly.count} ocorrência(s) pelo método {anomaly.method}.",
+                              anomaly.description],
+                    reason="Sugestão criada somente porque o AnalysisResult contém evidência estatística para esta coluna.",
+                    warnings=warnings,
+                ))
+    return insights
 
+
+def _dimension_measure_insights(table: Any, analysis: FileAnalysis | None, quality_score: float) -> list[Insight]:
+    """Comparison or ranking for each dimension × measure of the same table."""
+    insights: list[Insight] = []
+    for dimension in table.dimensions:
+        for measure in table.measures:
+            confidence = _confidence(dimension.confidence, measure.confidence)
+            kind, visual, question = _business_question(dimension.name, measure.name)
+            pair_warnings = _quality_warnings([dimension, measure], analysis)
+            score = _relevance_score(kind, [dimension], [measure], [], confidence, pair_warnings, quality_score)
+            metric = measure.name
+            title = f"{metric} por {dimension.name}"
+            if kind == "ranking" and dimension.distinct_count is not None and dimension.distinct_count > 100:
+                score = max(0, score - 8)
+            evidence = [f"{dimension.name} foi identificada como dimensão categórica.",
+                        f"{metric} foi identificada como medida ({measure.format or 'número'}).",
+                        f"Confiança semântica: {confidence}; preenchimento observado: dimensão {dimension.completeness_pct if dimension.completeness_pct is not None else 'não informado'}%, medida {measure.completeness_pct if measure.completeness_pct is not None else 'não informado'}%."]
+            insights.append(_insight(
+                kind, title, question, dimensions=[dimension], measures=[measure], visual=visual,
+                confidence=confidence, priority=_priority(score, confidence, pair_warnings, [dimension], [measure]),
+                relevance_score=score, evidence=evidence,
+                reason=(f"Combinação gerada porque {dimension.name} é dimensão e {metric} é medida na mesma aba. "
+                        "O nome da medida e da dimensão contribui apenas como evidência heurística, não como confirmação do contexto empresarial."),
+                warnings=pair_warnings,
+            ))
+    return insights
+
+
+def _segmentation_insights(table: Any, analysis: FileAnalysis | None, quality_score: float) -> list[Insight]:
+    insights: list[Insight] = []
+    # A bounded two-dimension segmentation helps produce richer questions without a Cartesian explosion.
+    bounded_dimensions = table.dimensions[:8]
+    for first_index, first_dimension in enumerate(bounded_dimensions):
+        for second_dimension in bounded_dimensions[first_index + 1:]:
+            for measure in table.measures[:5]:
+                confidence = _confidence(first_dimension.confidence, second_dimension.confidence, measure.confidence)
+                dims = [first_dimension, second_dimension]
+                pair_warnings = _quality_warnings([*dims, measure], analysis)
+                score = _relevance_score("segmentation", dims, [measure], [], confidence, pair_warnings, quality_score)
+                title = f"{measure.name} por {first_dimension.name} e {second_dimension.name}"
+                insights.append(_insight(
+                    "segmentation", title,
+                    f"Como {measure.name.lower()} varia por {first_dimension.name.lower()} e {second_dimension.name.lower()}?",
+                    dimensions=dims, measures=[measure], visual="barras agrupadas",
+                    confidence=confidence, priority=_priority(score, confidence, pair_warnings, dims, [measure]),
+                    relevance_score=score, warnings=pair_warnings,
+                    evidence=[f"{first_dimension.name} e {second_dimension.name} foram identificadas como dimensões.",
+                              f"{measure.name} foi identificada como medida."],
+                    reason="Sugestão de segmentação baseada em duas dimensões e uma medida da mesma aba.",
+                ))
+    return insights
+
+
+def _trend_insights(table: Any, analysis: FileAnalysis | None, quality_score: float) -> list[Insight]:
+    insights: list[Insight] = []
+    usable_dates = [date for date in table.dates if date.temporal_support]
+    for date in usable_dates:
+        for measure in table.measures:
+            confidence = _confidence(date.confidence, measure.confidence)
+            title = f"Evolução de {measure.name} por {date.name}"
+            warning_list = []
+            normalized_date_name = fold(date.name)
+            if any(word in normalized_date_name for word in ("inicio", "fim", "admissao", "vencimento", "vigencia")):
+                warning_list.append("Confirme se a data de vigência representa o evento temporal que se deseja acompanhar.")
+            warning_list.extend(_quality_warnings([date, measure], analysis))
+            score = _relevance_score("trend", [], [measure], [date], confidence, warning_list, quality_score)
+            insights.append(_insight(
+                "trend", title, f"Como {measure.name.lower()} evolui ao longo de {date.name.lower()}?",
+                measures=[measure], dates=[date], visual="linha", confidence=confidence,
+                priority=_priority(score, confidence, warning_list, (), [measure]), relevance_score=score,
+                evidence=[f"{date.name} tem {date.distinct_count} valores distintos em {date.temporal_periods} períodos mensais e {date.completeness_pct:.1f}% de preenchimento.",
+                          f"{measure.name} foi identificada como medida."],
+                reason="A data tem preenchimento e cardinalidade suficientes para uma hipótese temporal; valide o significado de negócio.",
+                warnings=warning_list,
+            ))
+    return insights
+
+
+def _detail_insights(table: Any, analysis: FileAnalysis | None, quality_score: float) -> list[Insight]:
+    # Detail tables require a key candidate, and keep a bounded number of suggestions.
+    insights: list[Insight] = []
+    for identifier in [field for field in table.identifiers if field.role == "identifier" and field.confidence == "high"][:2]:
+        if not table.measures:
+            continue
+        measure = table.measures[0]
+        confidence = _confidence(identifier.confidence, measure.confidence)
+        detail_warnings = _quality_warnings([identifier, measure], analysis)
+        score = _relevance_score("detail_table", [identifier], [measure], [], confidence, detail_warnings, quality_score)
+        insights.append(_insight(
+            "detail_table", f"Detalhamento de {measure.name} por {identifier.name}",
+            f"Quais registros de {identifier.name} devem ser revisados por {measure.name}?",
+            dimensions=[identifier], measures=[measure], visual="tabela detalhada", confidence=confidence,
+            priority=_priority(score, confidence, detail_warnings, [identifier], [measure]),
+            relevance_score=score, warnings=detail_warnings,
+            evidence=[f"{identifier.name} atende aos critérios atuais de identificador.",
+                      f"{measure.name} foi reconhecida como medida."],
+            reason="A combinação oferece contexto de registro; o relatório contém referências de campos, sem valores brutos.",
+        ))
+    return insights
+
+
+def _calculation_insights(model: SemanticModel, calculations: list[CalculationCandidate],
+                          quality_score: float) -> tuple[list[Insight], list[dict[str, Any]]]:
+    """Ratio candidates between complementary measures (nothing is computed)."""
+    insights: list[Insight] = []
+    kpis: list[dict[str, Any]] = []
     for calculation in calculations:
         title = calculation.name
         calculation_warnings = ["Valide denominador, filtros e regra de negócio antes de calcular."]
@@ -434,6 +458,23 @@ def discover_insights(model: SemanticModel, quality_score: float = 100,
             "confidence": calculation.confidence, "relevance_score": score, "priority": calculation_priority,
             "reason": calculation.reason,
         })
+    return insights, kpis
+
+
+def discover_insights(model: SemanticModel, quality_score: float = 100,
+                      analysis: FileAnalysis | None = None) -> tuple[InsightsBlock, KpisBlock]:
+    """Create explainable suggestions from semantic metadata, without cell values or file reads."""
+    calculations = _calculation_candidates(model)
+    insights, kpis = _measure_kpis(model, analysis, quality_score)
+    insights += _anomaly_insights(model, analysis, quality_score)
+    for table in model.tables:
+        insights += _dimension_measure_insights(table, analysis, quality_score)
+        insights += _segmentation_insights(table, analysis, quality_score)
+        insights += _trend_insights(table, analysis, quality_score)
+        insights += _detail_insights(table, analysis, quality_score)
+    calculation_insights, calculation_kpis = _calculation_insights(model, calculations, quality_score)
+    insights += calculation_insights
+    kpis += calculation_kpis
 
     # Deduplicate equivalent semantic analyses across tabs before selecting final candidates.
     candidate_count = len(insights)

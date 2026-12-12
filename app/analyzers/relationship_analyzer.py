@@ -4,25 +4,26 @@ from difflib import SequenceMatcher
 import pandas as pd
 
 from app.core.config import get_settings
+from app.core.text import fold, tokens
 from app.models.analysis_models import RelationshipCandidate, TableAnalysis
 
 NON_RELATIONAL_TERMS = {
     "rank", "ranking", "score", "points", "point", "pontos", "nota", "valor", "value", "amount",
-    "custo", "cost", "risco", "risk", "total", "average", "avg", "media", "média", "quantity",
-    "quantidade", "count", "percent", "percentage", "percentual", "rate", "taxa", "indice", "índice",
+    "custo", "cost", "risco", "risk", "total", "average", "avg", "media", "quantity",
+    "quantidade", "count", "percent", "percentage", "percentual", "rate", "taxa", "indice",
     "date", "data", "datetime", "month", "monthname", "ano", "year", "day",
 }
 
 
 def _normalized_name(name: str) -> str:
-    return re.sub(r"[^a-z0-9]", "", name.casefold())
+    return re.sub(r"[^a-z0-9]", "", fold(name))
 
 
 def _name_similarity(left: str, right: str) -> float:
     left_norm, right_norm = _normalized_name(left), _normalized_name(right)
     if left_norm == right_norm:
         return 1.0
-    left_tokens, right_tokens = set(re.findall(r"[a-z0-9]+", left.casefold())), set(re.findall(r"[a-z0-9]+", right.casefold()))
+    left_tokens, right_tokens = tokens(left), tokens(right)
     overlap = len(left_tokens & right_tokens) / max(1, len(left_tokens | right_tokens))
     return max(SequenceMatcher(None, left_norm, right_norm).ratio(), overlap)
 
@@ -36,8 +37,7 @@ def _compatible_types(left: pd.Series, right: pd.Series) -> bool:
 
 
 def _has_non_relational_name(name: str) -> bool:
-    tokens = set(re.findall(r"[a-z0-9]+", name.casefold()))
-    return bool(tokens & NON_RELATIONAL_TERMS)
+    return bool(tokens(name) & NON_RELATIONAL_TERMS)
 
 
 def suggest_relationships(frames: dict[str, pd.DataFrame], tables: list[TableAnalysis]) -> list[RelationshipCandidate]:

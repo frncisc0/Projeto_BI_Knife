@@ -5,10 +5,25 @@
 ### Adicionado
 - **Exportar Markdown** (botão na tela de resultados e `POST /api/report-markdown`): um dossiê da estrutura dos dados pronto para colar em uma IA (ChatGPT, Claude, Gemini, Copilot) e pedir ajuda para montar o dashboard. Inclui instruções para a IA, tabelas e colunas (tipo, papel, % preenchido, cardinalidade, chaves), relacionamentos com % de correspondência, problemas de qualidade, modelo semântico, KPIs, perguntas e páginas sugeridas. **Não contém valores de células, nomes de categorias, exemplos nem estatísticas dos valores**; colunas pessoais aparecem marcadas com 🔒. Com cerca de 2 mil tokens para dois arquivos, ocupa uma fração do JSON (~28 mil).
 
+### Alterado
+- **A interface sempre pergunta se a primeira linha de um CSV é cabeçalho**, e não só quando a detecção tem dúvida. Um cabeçalho errado renomeia todas as colunas sem aviso. Quando a detecção é confiante, o diálogo mostra as colunas encontradas (até 8) para confirmar. Confirmar o que já foi detectado não refaz a análise; mudar a resposta reanalisa o lote inteiro, preservando os relacionamentos entre arquivos. Planilhas Excel não são perguntadas: a linha de cabeçalho é detectada em cada aba e pode estar abaixo de um título. A pergunta não aparece quando o cabeçalho é escolhido nas opções de importação. Lógica em `frontend/js/header_choice.js`, com testes em `tests/frontend/header_choice.test.mjs`.
+
 ### Corrigido
+- **CSV de uma coluna com vírgula decimal era recusado:** o Excel BR salva uma planilha de uma coluna sem nenhum delimitador, então a vírgula decimal (`10,5`) era confundida com separador de colunas e o arquivo era rejeitado como "estrutura inconsistente". Agora, quando as únicas vírgulas do arquivo estão entre dígitos e há no máximo uma por linha, o arquivo é lido como uma coluna com decimal `,`. CSVs realmente desalinhados continuam sendo recusados. Teste: `test_single_column_csv_with_decimal_comma_is_not_split_on_the_comma`.
+- **Colunas de indicador com acento viravam chave de relacionamento:** `índice_preço` era sugerido como relacionamento de confiança alta, enquanto `indice_preco` era corretamente descartado. Os nomes passaram a ser comparados sem acento, e `código_produto` × `codigo_produto` agora contam como o mesmo nome. Testes: `tests/unit/test_relationship_names.py`.
+- **Colunas `Código` e `Número` não eram reconhecidas como identificador pelo tipo:** com acento, o nome era quebrado em pedaços (`c`, `digo`) e o tipo exibido era "inteiro" ou "numérico (texto)", com a explicação "confirme a regra de negócio". Sem acento, `Codigo` já era "identificador". Agora as duas grafias dão o mesmo resultado. Teste: `test_accented_identifier_names_are_identifiers_not_measures`.
 - **Relacionamentos entre arquivos sumiam depois do diálogo de cabeçalho:** ao responder "a primeira linha é cabeçalho", a interface reanalisava só aquele arquivo, isolado. Agora reanalisa o lote inteiro com uma escolha por arquivo (`header_modes`), mantendo relações como `clientes.cliente_id → vendas.cliente_id`.
 
 ### Interno
+- `_analyze_batch_impl` (lote de arquivos) decomposta de 122 para 30 linhas: análise de um arquivo, anexação dos relacionamentos e estado do lote em funções próprias. A validação da requisição, que era copiada em `/analyze-batch` e `/analyze-progress`, ficou em um só lugar.
+- `render_pdf_report` decomposta de 325 para 31 linhas: uma função por seção do PDF. O texto dos PDFs do conjunto-ouro ficou idêntico ao de antes.
+- `build_human_summary` decomposta de 89 para 21 linhas.
+- Leitura de arquivos decomposta: `read_tables` (101 → 25 linhas) e `_read_xlsx` (94 → 22) separam leitura de aba, amostragem de linhas, contagem e amostragem do CSV.
+- `build_semantic_model` decomposta de 104 para 18 linhas (classificação de cada coluna, tabela semântica, relacionamentos, domínios de negócio).
+- `build_dashboard_blueprint` decomposta de 131 para 36 linhas (seleção da Visão Geral, páginas temáticas, filtros e interações).
+- `discover_insights` decomposta de 178 para 28 linhas: uma função por tipo de sugestão (KPI, anomalia, dimensão × medida, segmentação, tendência, detalhamento, razão), na mesma ordem de antes.
+- Remoção de acentos feita em um único lugar (`app/core/text.py`); `schema_analyzer` e `structure/builder` tinham cópias manuais.
+- Detecção do delimitador CSV unificada em `app/core/csv_dialect.py` (era duplicada na validação do upload e no leitor).
 - `analyze_file` decomposta de 293 para 60 linhas: orquestrador de etapas com responsabilidade única. Chaves, score de qualidade e classificação de tabela foram para módulos próprios (`app/analyzers/keys.py`, `quality_score.py`, `table_kind.py`). Os snapshots de caracterização permaneceram idênticos.
 - Normalização de texto centralizada em `app/core/text.py` (3 cópias idênticas removidas); a regra de classificação da qualidade deixou de ser repetida em `routes.py`.
 

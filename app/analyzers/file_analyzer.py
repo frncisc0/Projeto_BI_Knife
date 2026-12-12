@@ -11,6 +11,7 @@ from openpyxl import load_workbook
 
 from app.analyzers.statistics_analyzer import numeric_values
 from app.core.config import get_settings
+from app.core.csv_dialect import sniff_delimiter
 from app.core.exceptions import AnalysisError, FileValidationError
 
 _HEADER_TERMS = {
@@ -30,17 +31,6 @@ def _row_limit(total_columns: int) -> int:
     settings = get_settings()
     configured = min(settings.max_rows_to_analyze, settings.sample_size) if settings.enable_sampling else settings.max_rows_to_analyze
     return max(1, min(configured, settings.max_cells_to_analyze // max(1, min(total_columns, settings.max_columns_to_analyze))))
-
-
-def _csv_dialect(text: str) -> tuple[str, bool]:
-    sample = text[:65536]
-    try:
-        dialect = csv.Sniffer().sniff(sample, delimiters=",;\t|")
-        return dialect.delimiter, False
-    except csv.Error:
-        counts = {char: sample.count(char) for char in (",", ";", "\t", "|")}
-        delimiter = max(counts, key=counts.get)
-        return delimiter if counts[delimiter] else ",", True
 
 
 def _guess_header(text: str, delimiter: str) -> tuple[bool, bool]:
@@ -77,7 +67,7 @@ def _guess_header(text: str, delimiter: str) -> tuple[bool, bool]:
 
 def detect_csv_options(content: bytes, encoding: str) -> dict[str, Any]:
     text = content.decode(encoding)
-    delimiter, ambiguous_delimiter = _csv_dialect(text)
+    delimiter, ambiguous_delimiter = sniff_delimiter(text)
     has_header, ambiguous_header = _guess_header(text, delimiter)
     # Decimal comma is inferred only when a non-comma delimiter is used and sampled cells match it.
     decimal = "," if delimiter != "," and any(
@@ -204,6 +194,96 @@ def detect_data_bounds(worksheet: Any, max_columns: int, on_progress: Callable[[
             "header_labels": labels, "header_detection": header_detection}
 
 
+_TIMEOUT_MESSAGE = "A análise excedeu o tempo máximo configurado."
+
+
+def _check_deadline(deadline: float) -> None:
+    if time.monotonic() > deadline:
+        raise AnalysisError(_TIMEOUT_MESSAGE)
+
+
+def _sheet_progress(on_progress: Callable[[dict[str, Any]], None] | None, sheet_index: int, total_sheets: int,
+                    worksheet: Any, **event: Any) -> None:
+    if on_progress:
+        on_progress({"stage": "worksheet_analysis", "current_sheet": sheet_index, "total_sheets": total_sheets,
+                     "current_sheet_name": worksheet.title, **event})
+
+
+def _sample_worksheet_rows(worksheet: Any, bounds: dict[str, Any], columns: int, target: int,
+                           report: Callable[..., None]) -> list[tuple[Any, ...]]:
+    """Uniform reservoir sample (fixed seed) of the non-empty data rows of a worksheet."""
+    reservoir: list[tuple[Any, ...]] = []
+    if bounds["data_start_row"] is None:
+        return reservoir
+    rng = random.Random(0)
+    seen_rows = 0
+    for row_number, values in enumerate(worksheet.iter_rows(
+            min_row=bounds["data_start_row"], max_row=bounds["data_end_row"],
+            max_col=max(1, columns), values_only=True), start=bounds["data_start_row"]):
+        if not _nonempty_row(values):
+            continue
+        seen_rows += 1
+        if len(reservoir) < target:
+            reservoir.append(values)
+        elif target:
+            replacement = rng.randrange(seen_rows)
+            if replacement < target:
+                reservoir[replacement] = values
+        if row_number % 2000 == 0:
+            fraction = (row_number - bounds["data_start_row"] + 1) / max(
+                1, bounds["data_end_row"] - bounds["data_start_row"] + 1)
+            report(sheet_progress=0.7 + 0.3 * min(1.0, fraction), scanned_rows=row_number)
+    return reservoir
+
+
+def _read_worksheet(worksheet: Any, sheet_index: int, total_sheets: int, remaining_cells: int, settings: Any,
+                    deadline: float, on_progress: Callable[[dict[str, Any]], None] | None) -> pd.DataFrame:
+    def report(**event: Any) -> None:
+        _sheet_progress(on_progress, sheet_index, total_sheets, worksheet, **event)
+
+    report(message=f"Detectando cabeçalho e limites da aba '{worksheet.title}'")
+    max_columns_total = min(worksheet.max_column or 0, settings.max_columns_to_analyze)
+    bounds = detect_data_bounds(worksheet, max(1, max_columns_total), on_progress, sheet_index, total_sheets)
+    report(sheet_progress=0.7, rows_available=bounds["rows_available"],
+           message=f"Aba '{worksheet.title}': {bounds['rows_available']} linhas disponíveis")
+    _check_deadline(deadline)
+    columns_total = bounds["columns_total"]
+    columns_analyzed = min(columns_total, settings.max_columns_to_analyze)
+    row_limit = min(_row_limit(columns_analyzed), remaining_cells // max(1, columns_analyzed))
+    target = min(int(bounds["rows_available"]), row_limit)
+    reservoir = _sample_worksheet_rows(worksheet, bounds, columns_analyzed, target, report)
+    headers = bounds.get("header_labels") or [f"Coluna {index + 1}" for index in range(columns_analyzed)]
+    headers = headers[:columns_analyzed]
+    frame = pd.DataFrame(reservoir, columns=headers) if reservoir and headers else pd.DataFrame(columns=headers)
+    sampled = int(bounds["rows_available"]) > len(frame)
+    worksheet_status = "completed_empty" if not bounds["rows_available"] else "completed" if len(frame) else "skipped"
+    frame.attrs.update({"total_rows": int(bounds["rows_available"]), "rows_available": int(bounds["rows_available"]),
+                        "rows_analyzed": len(frame), "sampled": sampled,
+                        "sampling_method": "uniform_reservoir" if sampled else "none",
+                        "columns_total": columns_total, "columns_analyzed": columns_analyzed,
+                        "tables_total": total_sheets, "worksheet_status": worksheet_status,
+                        "header_row_used": bounds["header_row"],
+                        "header_detection": bounds["header_detection"],
+                        "rows_empty": bounds["rows_empty"],
+                        "trailing_empty_rows": bounds["trailing_empty_rows"],
+                        "worksheet_error": "O limite combinado de células impediu a análise desta aba." if worksheet_status == "skipped" else None,
+                        "import_settings": {"reader": "openpyxl-read-only", "formulas": "cached-values-only"}})
+    report(sheet_progress=1.0, message=f"Aba '{worksheet.title}' lida")
+    return frame
+
+
+def _failed_worksheet(exc: Exception, total_sheets: int) -> pd.DataFrame:
+    frame = pd.DataFrame()
+    frame.attrs.update({"total_rows": 0, "rows_available": 0, "rows_analyzed": 0, "sampled": False,
+                        "columns_total": 0, "columns_analyzed": 0,
+                        "tables_total": total_sheets, "worksheet_status": "failed",
+                        "header_detection": {"status": "generated", "header_row_used": None,
+                                             "header_source": "generated", "reason": "A leitura da aba falhou."},
+                        "rows_empty": 0, "trailing_empty_rows": 0,
+                        "worksheet_error": f"Falha de leitura da aba ({type(exc).__name__})."})
+    return frame
+
+
 def _read_xlsx(content: bytes, settings: Any, deadline: float,
                on_progress: Callable[[dict[str, Any]], None] | None = None) -> dict[str, pd.DataFrame]:
     workbook = load_workbook(BytesIO(content), read_only=True, data_only=True, keep_links=False, keep_vba=False)
@@ -213,91 +293,103 @@ def _read_xlsx(content: bytes, settings: Any, deadline: float,
         if on_progress:
             on_progress({"stage": "worksheet_detection", "current_sheet": 0,
                          "total_sheets": len(worksheets), "message": f"{len(worksheets)} worksheet(s) detectada(s)"})
+        # Worksheets share one budget of profiled cells.
         remaining_cells = settings.max_xlsx_profile_cells
-        selected_worksheets = worksheets[:settings.max_tables_to_analyze]
-        for sheet_index, worksheet in enumerate(selected_worksheets, start=1):
+        for sheet_index, worksheet in enumerate(worksheets[:settings.max_tables_to_analyze], start=1):
             try:
-                if on_progress:
-                    on_progress({"stage": "worksheet_analysis", "current_sheet": sheet_index,
-                                 "total_sheets": len(worksheets), "current_sheet_name": worksheet.title,
-                                 "message": f"Detectando cabeçalho e limites da aba '{worksheet.title}'"})
-                max_columns_total = min(worksheet.max_column or 0, settings.max_columns_to_analyze)
-                bounds = detect_data_bounds(worksheet, max(1, max_columns_total), on_progress,
-                                            sheet_index, len(worksheets))
-                if on_progress:
-                    on_progress({"stage": "worksheet_analysis", "current_sheet": sheet_index,
-                                 "total_sheets": len(worksheets), "current_sheet_name": worksheet.title,
-                                 "sheet_progress": 0.7,
-                                 "rows_available": bounds["rows_available"],
-                                 "message": f"Aba '{worksheet.title}': {bounds['rows_available']} linhas disponíveis"})
-                if time.monotonic() > deadline:
-                    raise AnalysisError("A análise excedeu o tempo máximo configurado.")
-                columns_total = bounds["columns_total"]
-                columns_analyzed = min(columns_total, settings.max_columns_to_analyze)
-                row_limit = min(_row_limit(columns_analyzed), remaining_cells // max(1, columns_analyzed))
-                target = min(int(bounds["rows_available"]), row_limit)
-                reservoir: list[tuple[Any, ...]] = []
-                rng = random.Random(0)
-                seen_rows = 0
-                if bounds["data_start_row"] is not None:
-                    for row_number, values in enumerate(worksheet.iter_rows(
-                        min_row=bounds["data_start_row"], max_row=bounds["data_end_row"],
-                        max_col=max(1, columns_analyzed), values_only=True), start=bounds["data_start_row"]):
-                        if not _nonempty_row(values):
-                            continue
-                        seen_rows += 1
-                        if len(reservoir) < target:
-                            reservoir.append(values)
-                        elif target:
-                            replacement = rng.randrange(seen_rows)
-                            if replacement < target:
-                                reservoir[replacement] = values
-                        if on_progress and row_number % 2000 == 0:
-                            fraction = (row_number - bounds["data_start_row"] + 1) / max(
-                                1, bounds["data_end_row"] - bounds["data_start_row"] + 1)
-                            on_progress({"stage": "worksheet_analysis", "current_sheet": sheet_index,
-                                         "total_sheets": len(worksheets), "current_sheet_name": worksheet.title,
-                                         "sheet_progress": 0.7 + 0.3 * min(1.0, fraction),
-                                         "scanned_rows": row_number})
-                headers = bounds.get("header_labels") or [f"Coluna {index + 1}" for index in range(columns_analyzed)]
-                headers = headers[:columns_analyzed]
-                if reservoir and headers:
-                    frame = pd.DataFrame(reservoir, columns=headers)
-                else:
-                    frame = pd.DataFrame(columns=headers)
-                sampled = int(bounds["rows_available"]) > len(frame)
-                remaining_cells = max(0, remaining_cells - len(frame) * columns_analyzed)
-                worksheet_status = "completed_empty" if not bounds["rows_available"] else "completed" if len(frame) else "skipped"
-                frame.attrs.update({"total_rows": int(bounds["rows_available"]), "rows_available": int(bounds["rows_available"]),
-                                    "rows_analyzed": len(frame), "sampled": sampled,
-                                    "sampling_method": "uniform_reservoir" if sampled else "none",
-                                    "columns_total": columns_total, "columns_analyzed": columns_analyzed,
-                                    "tables_total": len(worksheets), "worksheet_status": worksheet_status,
-                                    "header_row_used": bounds["header_row"],
-                                    "header_detection": bounds["header_detection"],
-                                    "rows_empty": bounds["rows_empty"],
-                                    "trailing_empty_rows": bounds["trailing_empty_rows"],
-                                    "worksheet_error": "O limite combinado de células impediu a análise desta aba." if worksheet_status == "skipped" else None,
-                                    "import_settings": {"reader": "openpyxl-read-only", "formulas": "cached-values-only"}})
-                if on_progress:
-                    on_progress({"stage": "worksheet_analysis", "current_sheet": sheet_index,
-                                 "total_sheets": len(worksheets), "current_sheet_name": worksheet.title,
-                                 "sheet_progress": 1.0, "message": f"Aba '{worksheet.title}' lida"})
+                frame = _read_worksheet(worksheet, sheet_index, len(worksheets), remaining_cells, settings,
+                                        deadline, on_progress)
+                remaining_cells = max(0, remaining_cells - len(frame) * frame.attrs["columns_analyzed"])
             except AnalysisError:
                 raise
             except Exception as exc:
-                frame = pd.DataFrame()
-                frame.attrs.update({"total_rows": 0, "rows_available": 0, "rows_analyzed": 0, "sampled": False,
-                                    "columns_total": 0, "columns_analyzed": 0,
-                                    "tables_total": len(worksheets), "worksheet_status": "failed",
-                                    "header_detection": {"status": "generated", "header_row_used": None,
-                                                         "header_source": "generated", "reason": "A leitura da aba falhou."},
-                                    "rows_empty": 0, "trailing_empty_rows": 0,
-                                    "worksheet_error": f"Falha de leitura da aba ({type(exc).__name__})."})
+                frame = _failed_worksheet(exc, len(worksheets))
             output[worksheet.title] = frame
         return output
     finally:
         workbook.close()
+
+
+def _count_csv_rows(content: bytes, read_options: dict[str, Any], has_header: bool, deadline: float,
+                    on_progress: Callable[[dict[str, Any]], None] | None) -> int:
+    """Count records in bounded chunks, reporting progress."""
+    total_rows = 0
+    # Progress is measured in physical lines: asking the reader for its byte
+    # position (tell) is not allowed while pandas iterates the file.
+    physical_lines = max(1, content.count(b"\n") + (0 if content.endswith(b"\n") else 1) - (1 if has_header else 0))
+    reader = pd.read_csv(BytesIO(content), chunksize=50000, **read_options)
+    try:
+        for chunk in reader:
+            _check_deadline(deadline)
+            total_rows += len(chunk)
+            if on_progress:
+                on_progress({"stage": "csv_reading", "stage_progress": min(1.0, total_rows / physical_lines),
+                             "records_scanned": total_rows, "current_sheet": 1, "total_sheets": 1,
+                             "message": f"Contando registros CSV: {total_rows:,}"})
+    finally:
+        reader.close()
+    return total_rows
+
+
+def _uniform_csv_sample(content: bytes, read_options: dict[str, Any], columns: list[Any], total_rows: int,
+                        row_limit: int, deadline: float) -> pd.DataFrame:
+    """Uniform random sample over the whole file (fixed seed for reproducibility).
+    Reading only the first rows would bias sorted files."""
+    keep = sorted(random.Random(0).sample(range(total_rows), row_limit))
+    parts: list[pd.DataFrame] = []
+    position = 0
+    cursor = 0
+    sample_reader = pd.read_csv(BytesIO(content), chunksize=50000, usecols=columns, **read_options)
+    try:
+        for chunk in sample_reader:
+            _check_deadline(deadline)
+            end = position + len(chunk)
+            start_cursor = cursor
+            while cursor < len(keep) and keep[cursor] < end:
+                cursor += 1
+            if cursor > start_cursor:
+                parts.append(chunk.iloc[[index - position for index in keep[start_cursor:cursor]]])
+            position = end
+            if cursor >= len(keep):
+                break
+    finally:
+        sample_reader.close()
+    return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(columns=columns)
+
+
+def _read_csv(content: bytes, csv_encoding: str | None, csv_delimiter: str, decimal_separator: str,
+              header_mode: str, settings: Any, deadline: float,
+              on_progress: Callable[[dict[str, Any]], None] | None) -> pd.DataFrame:
+    options = detect_csv_options(content, csv_encoding or "utf-8")
+    delimiter = options["delimiter"] if csv_delimiter == "auto" else csv_delimiter
+    decimal = options["decimal"] if decimal_separator == "auto" else decimal_separator
+    has_header = options["has_header"] if header_mode == "auto" else header_mode == "true"
+    # Keep source cells as text so identifiers such as 00123 and mixed
+    # columns are not silently coerced. Profilers parse numeric values separately.
+    read_options = {"encoding": csv_encoding or "utf-8", "sep": delimiter,
+                    "header": 0 if has_header else None, "engine": "python", "on_bad_lines": "error",
+                    "skip_blank_lines": False, "dtype": str}
+    header_frame = pd.read_csv(BytesIO(content), nrows=0 if has_header else 1, **read_options)
+    total_columns = len(header_frame.columns)
+    selected_columns = list(header_frame.columns[:settings.max_columns_to_analyze])
+    total_rows = _count_csv_rows(content, read_options, has_header, deadline, on_progress)
+    row_limit = _row_limit(total_columns)
+    if total_rows > row_limit:
+        frame = _uniform_csv_sample(content, read_options, selected_columns, total_rows, row_limit, deadline)
+        sampling_method = "uniform_random"
+    else:
+        frame = pd.read_csv(BytesIO(content), nrows=row_limit, usecols=selected_columns, **read_options)
+        sampling_method = "none"
+    _check_deadline(deadline)
+    frame.attrs.update({"total_rows": total_rows, "rows_analyzed": len(frame),
+                        "sampled": total_rows > len(frame), "sampling_method": sampling_method,
+                        "columns_total": total_columns,
+                        "columns_analyzed": len(frame.columns),
+                        "import_settings": {"encoding": csv_encoding or "utf-8", "delimiter": delimiter,
+                                            "decimal_separator": decimal, "header": has_header,
+                                            "header_mode": header_mode, "delimiter_ambiguous": options["ambiguous_delimiter"],
+                                            "header_ambiguous": options["ambiguous_header"]}})
+    return frame
 
 
 def read_tables(
@@ -318,78 +410,8 @@ def read_tables(
                 from app.security.file_validation import inspect_xlsx_package
                 inspect_xlsx_package(content)
             return _read_xlsx(content, settings, deadline, on_progress)
-
-        options = detect_csv_options(content, csv_encoding or "utf-8")
-        delimiter = options["delimiter"] if csv_delimiter == "auto" else csv_delimiter
-        decimal = options["decimal"] if decimal_separator == "auto" else decimal_separator
-        has_header = options["has_header"] if header_mode == "auto" else header_mode == "true"
-        header_arg: int | None = 0 if has_header else None
-        # Keep source cells as text so identifiers such as 00123 and mixed
-        # columns are not silently coerced. Profilers parse numeric values separately.
-        read_options = {"encoding": csv_encoding or "utf-8", "sep": delimiter,
-                        "header": header_arg, "engine": "python", "on_bad_lines": "error",
-                        "skip_blank_lines": False, "dtype": str}
-        header_frame = pd.read_csv(BytesIO(content), nrows=0 if has_header else 1, **read_options)
-        total_columns = len(header_frame.columns)
-        selected_columns = list(header_frame.columns[:settings.max_columns_to_analyze])
-        # Count rows in bounded chunks, then load only the configured profile sample.
-        total_rows = 0
-        # Progress is measured in physical lines: asking the reader for its byte
-        # position (tell) is not allowed while pandas iterates the file.
-        physical_lines = max(1, content.count(b"\n") + (0 if content.endswith(b"\n") else 1) - (1 if has_header else 0))
-        reader = pd.read_csv(BytesIO(content), chunksize=50000, **read_options)
-        try:
-            for chunk in reader:
-                if time.monotonic() > deadline:
-                    raise AnalysisError("A análise excedeu o tempo máximo configurado.")
-                total_rows += len(chunk)
-                if on_progress:
-                    on_progress({"stage": "csv_reading", "stage_progress": min(1.0, total_rows / physical_lines),
-                                 "records_scanned": total_rows, "current_sheet": 1, "total_sheets": 1,
-                                 "message": f"Contando registros CSV: {total_rows:,}"})
-        finally:
-            reader.close()
-        row_limit = _row_limit(total_columns)
-        if total_rows > row_limit:
-            # Uniform random sample over the whole file (fixed seed for
-            # reproducibility). Reading only the first rows biases sorted files.
-            keep = sorted(random.Random(0).sample(range(total_rows), row_limit))
-            parts: list[pd.DataFrame] = []
-            position = 0
-            cursor = 0
-            sample_reader = pd.read_csv(BytesIO(content), chunksize=50000, usecols=selected_columns, **read_options)
-            try:
-                for chunk in sample_reader:
-                    if time.monotonic() > deadline:
-                        raise AnalysisError("A análise excedeu o tempo máximo configurado.")
-                    end = position + len(chunk)
-                    start_cursor = cursor
-                    while cursor < len(keep) and keep[cursor] < end:
-                        cursor += 1
-                    if cursor > start_cursor:
-                        parts.append(chunk.iloc[[index - position for index in keep[start_cursor:cursor]]])
-                    position = end
-                    if cursor >= len(keep):
-                        break
-            finally:
-                sample_reader.close()
-            frame = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(columns=selected_columns)
-            sampling_method = "uniform_random"
-        else:
-            frame = pd.read_csv(BytesIO(content), nrows=row_limit,
-                                usecols=selected_columns, **read_options)
-            sampling_method = "none"
-        if time.monotonic() > deadline:
-            raise AnalysisError("A análise excedeu o tempo máximo configurado.")
-        frame.attrs.update({"total_rows": total_rows, "rows_analyzed": len(frame),
-                            "sampled": total_rows > len(frame), "sampling_method": sampling_method,
-                            "columns_total": total_columns,
-                            "columns_analyzed": len(frame.columns),
-                            "import_settings": {"encoding": csv_encoding or "utf-8", "delimiter": delimiter,
-                                                "decimal_separator": decimal, "header": has_header,
-                                                "header_mode": header_mode, "delimiter_ambiguous": options["ambiguous_delimiter"],
-                                                "header_ambiguous": options["ambiguous_header"]}})
-        return {"Dados": frame}
+        return {"Dados": _read_csv(content, csv_encoding, csv_delimiter, decimal_separator, header_mode,
+                                   settings, deadline, on_progress)}
     except (AnalysisError, FileValidationError):
         raise
     except pd.errors.ParserError as exc:
