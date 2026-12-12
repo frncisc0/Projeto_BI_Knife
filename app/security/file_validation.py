@@ -6,6 +6,7 @@ from pathlib import PurePath
 from xml.parsers import expat
 
 from app.core.config import get_settings
+from app.core.csv_dialect import sniff_delimiter
 from app.core.exceptions import FileValidationError
 
 
@@ -132,12 +133,7 @@ def validate_upload_detailed(filename: str | None, content: bytes) -> tuple[str,
         security = inspect_xlsx_package(content)
         return safe_name, extension[1:], None, security
     text, encoding = _decode_csv(content)
-    try:
-        dialect = csv.Sniffer().sniff(text[:65536], delimiters=",;\t|")
-        delimiter = dialect.delimiter
-    except csv.Error:
-        counts = {candidate: text[:65536].count(candidate) for candidate in (",", ";", "\t", "|")}
-        delimiter = max(counts, key=counts.get) if any(counts.values()) else ","
+    delimiter, _ = sniff_delimiter(text)
     try:
         rows = csv.reader(io.StringIO(text), delimiter=delimiter, strict=True)
         expected_width = None

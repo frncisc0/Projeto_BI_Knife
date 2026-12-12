@@ -11,6 +11,7 @@ from openpyxl import load_workbook
 
 from app.analyzers.statistics_analyzer import numeric_values
 from app.core.config import get_settings
+from app.core.csv_dialect import sniff_delimiter
 from app.core.exceptions import AnalysisError, FileValidationError
 
 _HEADER_TERMS = {
@@ -30,17 +31,6 @@ def _row_limit(total_columns: int) -> int:
     settings = get_settings()
     configured = min(settings.max_rows_to_analyze, settings.sample_size) if settings.enable_sampling else settings.max_rows_to_analyze
     return max(1, min(configured, settings.max_cells_to_analyze // max(1, min(total_columns, settings.max_columns_to_analyze))))
-
-
-def _csv_dialect(text: str) -> tuple[str, bool]:
-    sample = text[:65536]
-    try:
-        dialect = csv.Sniffer().sniff(sample, delimiters=",;\t|")
-        return dialect.delimiter, False
-    except csv.Error:
-        counts = {char: sample.count(char) for char in (",", ";", "\t", "|")}
-        delimiter = max(counts, key=counts.get)
-        return delimiter if counts[delimiter] else ",", True
 
 
 def _guess_header(text: str, delimiter: str) -> tuple[bool, bool]:
@@ -77,7 +67,7 @@ def _guess_header(text: str, delimiter: str) -> tuple[bool, bool]:
 
 def detect_csv_options(content: bytes, encoding: str) -> dict[str, Any]:
     text = content.decode(encoding)
-    delimiter, ambiguous_delimiter = _csv_dialect(text)
+    delimiter, ambiguous_delimiter = sniff_delimiter(text)
     has_header, ambiguous_header = _guess_header(text, delimiter)
     # Decimal comma is inferred only when a non-comma delimiter is used and sampled cells match it.
     decimal = "," if delimiter != "," and any(

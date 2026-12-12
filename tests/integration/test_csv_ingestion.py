@@ -78,3 +78,29 @@ def test_latin1_small_csv_reaches_pipeline():
     report = _analyze("latin1.csv", content, header_mode="true")
     assert report.tables[0].rows == 1
     assert report.settings["csv_delimiter"] == ";"
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"valor\n10,5\n12,3\n7\n",
+        "preço\n10,50\n1.234,56\n-7,00\n".encode("cp1252"),
+    ],
+)
+def test_single_column_csv_with_decimal_comma_is_not_split_on_the_comma(content):
+    """Excel BR saves a one-column sheet without any delimiter, so the decimal comma
+    is the only comma in the file. It must not be taken for a column separator."""
+    report = _analyze("uma-coluna.csv", content)
+    table = report.tables[0]
+    column = table.column_analyses[0]
+    assert table.columns == 1
+    assert table.rows == 3
+    assert report.settings["decimal_separator"] == ","
+    assert column.inferred_type in {"decimal", "moeda", "numérico (texto)"}
+    assert column.statistics.max in {12.3, 1234.56}
+
+
+@pytest.mark.parametrize("content", [b"a,b\n1,2\n3\n", b"nome\nAna,Bia\nCaio\n"])
+def test_ragged_comma_csv_is_still_rejected(content):
+    with pytest.raises(FileValidationError):
+        validate_upload_detailed("invalid.csv", content)

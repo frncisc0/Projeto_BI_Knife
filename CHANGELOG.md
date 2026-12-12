@@ -6,9 +6,11 @@
 - **Exportar Markdown** (botão na tela de resultados e `POST /api/report-markdown`): um dossiê da estrutura dos dados pronto para colar em uma IA (ChatGPT, Claude, Gemini, Copilot) e pedir ajuda para montar o dashboard. Inclui instruções para a IA, tabelas e colunas (tipo, papel, % preenchido, cardinalidade, chaves), relacionamentos com % de correspondência, problemas de qualidade, modelo semântico, KPIs, perguntas e páginas sugeridas. **Não contém valores de células, nomes de categorias, exemplos nem estatísticas dos valores**; colunas pessoais aparecem marcadas com 🔒. Com cerca de 2 mil tokens para dois arquivos, ocupa uma fração do JSON (~28 mil).
 
 ### Corrigido
+- **CSV de uma coluna com vírgula decimal era recusado:** o Excel BR salva uma planilha de uma coluna sem nenhum delimitador, então a vírgula decimal (`10,5`) era confundida com separador de colunas e o arquivo era rejeitado como "estrutura inconsistente". Agora, quando as únicas vírgulas do arquivo estão entre dígitos e há no máximo uma por linha, o arquivo é lido como uma coluna com decimal `,`. CSVs realmente desalinhados continuam sendo recusados. Teste: `test_single_column_csv_with_decimal_comma_is_not_split_on_the_comma`.
 - **Relacionamentos entre arquivos sumiam depois do diálogo de cabeçalho:** ao responder "a primeira linha é cabeçalho", a interface reanalisava só aquele arquivo, isolado. Agora reanalisa o lote inteiro com uma escolha por arquivo (`header_modes`), mantendo relações como `clientes.cliente_id → vendas.cliente_id`.
 
 ### Interno
+- Detecção do delimitador CSV unificada em `app/core/csv_dialect.py` (era duplicada na validação do upload e no leitor).
 - `analyze_file` decomposta de 293 para 60 linhas: orquestrador de etapas com responsabilidade única. Chaves, score de qualidade e classificação de tabela foram para módulos próprios (`app/analyzers/keys.py`, `quality_score.py`, `table_kind.py`). Os snapshots de caracterização permaneceram idênticos.
 - Normalização de texto centralizada em `app/core/text.py` (3 cópias idênticas removidas); a regra de classificação da qualidade deixou de ser repetida em `routes.py`.
 
