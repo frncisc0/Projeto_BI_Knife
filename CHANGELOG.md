@@ -19,6 +19,7 @@
 - **Relacionamentos entre arquivos sumiam depois do diálogo de cabeçalho:** ao responder "a primeira linha é cabeçalho", a interface reanalisava só aquele arquivo, isolado. Agora reanalisa o lote inteiro com uma escolha por arquivo (`header_modes`), mantendo relações como `clientes.cliente_id → vendas.cliente_id`.
 
 ### Interno
+- **Lockfiles com hashes** (`requirements.lock` e `requirements-dev.lock`, gerados com `uv pip compile --universal`): versões exatas e hashes para Windows e Linux. A CI e o README passam a instalar com `--require-hashes`, e a auditoria de vulnerabilidades roda sobre o lock. Como atualizar: seção "Dependências" do README.
 - Decisões de arquitetura registradas em `docs/adr/` (ADR-001 a 013), cada uma com contexto, alternativas, consequências e situação atual. Inclui a decisão de sempre perguntar o cabeçalho do CSV (ADR-013).
 - `_analyze_batch_impl` (lote de arquivos) decomposta de 122 para 30 linhas: análise de um arquivo, anexação dos relacionamentos e estado do lote em funções próprias. A validação da requisição, que era copiada em `/analyze-batch` e `/analyze-progress`, ficou em um só lugar.
 - `render_pdf_report` decomposta de 325 para 31 linhas: uma função por seção do PDF. O texto dos PDFs do conjunto-ouro ficou idêntico ao de antes.

@@ -20,7 +20,7 @@ Requisitos: Windows 10/11 (ou Linux/macOS) e **Python 3.11+**.
 # na pasta do projeto (PowerShell)
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
+python -m pip install --require-hashes -r requirements.lock
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
@@ -31,10 +31,20 @@ Abra **http://127.0.0.1:8000** no navegador.
 ### Testes
 
 ```powershell
-python -m pip install -r requirements-dev.txt
+python -m pip install --require-hashes -r requirements-dev.lock
 ruff check app tests          # lint (regras em pyproject.toml)
 python -m pytest --cov        # testes + cobertura
 node --test tests/frontend/*.test.mjs
+```
+
+### Dependências
+
+`requirements.txt` e `requirements-dev.txt` dizem *quais* pacotes o projeto usa, com faixas de versão. Os arquivos `.lock` fixam a versão exata e o hash de cada pacote, para Windows e Linux, e são o que a instalação e a CI usam: o mesmo código instala sempre os mesmos pacotes, e um pacote adulterado é recusado. Depois de mudar um `requirements*.txt`, regenere os dois arquivos:
+
+```powershell
+python -m pip install uv
+uv pip compile requirements.txt --universal --python-version 3.11 --generate-hashes --no-header -o requirements.lock
+uv pip compile requirements-dev.txt --universal --python-version 3.11 --generate-hashes --no-header -o requirements-dev.lock
 ```
 
 A integração contínua (`.github/workflows/ci.yml`) roda lint, testes em Windows e Linux com Python 3.11 e 3.12, testes do frontend e auditoria de dependências a cada pull request.

@@ -8,7 +8,7 @@
 # Windows (PowerShell), na pasta do projeto
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
+python -m pip install --require-hashes -r requirements.lock
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 # abrir http://127.0.0.1:8000
 ```
