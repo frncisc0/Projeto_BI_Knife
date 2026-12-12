@@ -190,7 +190,9 @@ def _relationships_section(relations: list[dict[str, Any]]) -> list[str]:
 
 
 def _quality_section(reports: list[tuple[str, dict[str, Any]]], relations: list[dict[str, Any]]) -> list[str]:
-    lines = ["## 4. Qualidade dos dados", ""]
+    lines = ["## 4. Qualidade dos dados", "",
+             "_A nota é estrutural (preenchimento, tipos, validade e linhas repetidas). Regras de negócio entre "
+             "colunas, como uma parte maior que o total, não são verificadas._", ""]
     for filename, report in reports:
         quality = report.get("quality", {}) or {}
         lines.append(f"**{_cell(filename)}**: nota {_number(quality.get('score'))}/100 ({_cell(quality.get('classification'))}) · "

@@ -14,16 +14,130 @@
     "table": "Dados"
    }
   ],
-  "filters": [],
-  "insights": [],
+  "filters": [
+   {
+    "column": "status",
+    "table": "Dados"
+   }
+  ],
+  "insights": [
+   "comparison-quantidade-de-registros-por-status",
+   "kpi-quantidade-de-registros"
+  ],
   "interactions": [],
-  "kpis": [],
-  "measures": [],
+  "kpis": [
+   {
+    "confidence": "medium",
+    "evidence": [
+     "A aba tem 4 linhas; cada linha é contada como um registro (COUNTROWS no Power BI).",
+     "Medida calculada; nenhum valor individual é incluído."
+    ],
+    "measure": {
+     "column": "Quantidade de registros",
+     "table": "Dados"
+    },
+    "name": "Quantidade de registros",
+    "priority": "medium",
+    "reason": "Medida calculada, não uma coluna: conta as linhas da tabela. Renomeie conforme o que cada linha representa (por exemplo, acidentes ou pedidos).",
+    "relevance_score": 73,
+    "table": "Dados"
+   }
+  ],
+  "measures": [
+   {
+    "confidence": "medium",
+    "format": "integer",
+    "name": "Quantidade de registros",
+    "table": "Dados"
+   }
+  ],
   "objective": "Acompanhar indicadores e explorar as oportunidades analíticas sustentadas pelos dados.",
-  "recommended_pages": [],
+  "recommended_pages": [
+   {
+    "insight_ids": [
+     "comparison-quantidade-de-registros-por-status",
+     "kpi-quantidade-de-registros"
+    ],
+    "kpis": [
+     {
+      "confidence": "medium",
+      "evidence": [
+       "A aba tem 4 linhas; cada linha é contada como um registro (COUNTROWS no Power BI).",
+       "Medida calculada; nenhum valor individual é incluído."
+      ],
+      "measure": {
+       "column": "Quantidade de registros",
+       "table": "Dados"
+      },
+      "name": "Quantidade de registros",
+      "priority": "medium",
+      "reason": "Medida calculada, não uma coluna: conta as linhas da tabela. Renomeie conforme o que cada linha representa (por exemplo, acidentes ou pedidos).",
+      "relevance_score": 73,
+      "table": "Dados"
+     }
+    ],
+    "name": "Visão Geral",
+    "purpose": "Apresentar os principais indicadores e perguntas analíticas em uma leitura inicial.",
+    "rationale": "Reúne as análises finais de maior relevância, sem repetir gráficos em outras páginas.",
+    "visuals": [
+     {
+      "business_question": "Quais categorias de status concentram maior quantidade de registros?",
+      "confidence": "medium",
+      "dates": [],
+      "dimensions": [
+       {
+        "column": "status",
+        "table": "Dados"
+       }
+      ],
+      "evidence": [
+       "status foi identificada como dimensão categórica.",
+       "Quantidade de registros foi identificada como medida (integer).",
+       "Confiança semântica: medium; preenchimento observado: dimensão 100.0%, medida 100.0%."
+      ],
+      "id": "comparison-quantidade-de-registros-por-status",
+      "measures": [
+       {
+        "column": "Quantidade de registros",
+        "table": "Dados"
+       }
+      ],
+      "priority": "medium",
+      "reason": "Combinação gerada porque status é dimensão e Quantidade de registros é medida na mesma aba. O nome da medida e da dimensão contribui apenas como evidência heurística, não como confirmação do contexto empresarial.",
+      "relevance_score": 92,
+      "title": "Quantidade de registros por status",
+      "type": "comparison",
+      "visual": "barras/colunas",
+      "warnings": []
+     },
+     {
+      "business_question": "Qual é o valor de Quantidade de registros?",
+      "confidence": "medium",
+      "dates": [],
+      "dimensions": [],
+      "evidence": [
+       "A aba tem 4 linhas; cada linha é contada como um registro (COUNTROWS no Power BI)."
+      ],
+      "id": "kpi-quantidade-de-registros",
+      "measures": [
+       {
+        "column": "Quantidade de registros",
+        "table": "Dados"
+       }
+      ],
+      "priority": "medium",
+      "reason": "Quantidade de registros foi reconhecida como medida (integer), com confiança medium e preenchimento 100.0%. O score também considera a relevância semântica do nome e a qualidade geral dos dados.",
+      "relevance_score": 73,
+      "title": "Quantidade de registros",
+      "type": "kpi",
+      "visual": "card/KPI",
+      "warnings": []
+     }
+    ]
+   }
+  ],
   "title": "Dashboard recomendado",
   "warnings": [
-   "Não há insights de prioridade alta ou média suficientes para recomendar páginas.",
    "O plano é uma proposta baseada em evidências estruturais; valide medidas, filtros e regras de negócio antes de construir o dashboard."
   ]
  },
@@ -32,18 +146,68 @@
  "file_type": "csv",
  "filename": "disguised_nulls.csv",
  "human_summary": {
-  "analysis_opportunities": [],
-  "attention_points": [
+  "analysis_opportunities": [
    {
-    "message": "Não foram encontradas combinações suficientes de dimensão, medida ou data para sugerir análises.",
-    "severity": "attention",
-    "source": "analysis"
+    "category": "Comparação",
+    "insight_ids": [
+     "comparison-quantidade-de-registros-por-status"
+    ],
+    "questions": [
+     "Quais categorias de status concentram maior quantidade de registros?"
+    ],
+    "suggestions": [
+     {
+      "description": "Permite comparar Quantidade de registros entre status e explorar quais grupos concentram os maiores valores.",
+      "insight_id": "comparison-quantidade-de-registros-por-status",
+      "question": "Quais categorias de status concentram maior quantidade de registros?",
+      "why": "A análise sugeriu isso porque status pode ser usado para agrupar os dados e Quantidade de registros foi identificado como valor mensurável."
+     }
+    ]
+   },
+   {
+    "category": "Indicador",
+    "insight_ids": [
+     "kpi-quantidade-de-registros"
+    ],
+    "questions": [
+     "Qual é o valor de Quantidade de registros?"
+    ],
+    "suggestions": [
+     {
+      "description": "Pode resumir Quantidade de registros em um indicador; regras de cálculo ainda precisam ser confirmadas quando aplicável.",
+      "insight_id": "kpi-quantidade-de-registros",
+      "question": "Qual é o valor de Quantidade de registros?",
+      "why": "A análise sugeriu isso porque Quantidade de registros foi identificado como valor mensurável."
+     }
+    ]
    }
   ],
-  "dashboard_summary": "Ainda não há evidência suficiente para recomendar páginas de dashboard com segurança.",
-  "data_quality_summary": "Os dados apresentam qualidade excelente segundo as verificações realizadas. Resultado geral: 100.0/100.",
-  "executive_summary": "Analisamos 1 aba(s), 2 colunas e 4 linhas avaliadas. Não foram encontradas análises com evidência suficiente para destacar como prioritárias.",
-  "key_findings": [],
+  "attention_points": [],
+  "dashboard_summary": "O dashboard pode ser organizado em 1 página(s), com 1 indicador(es) priorizado(s).",
+  "data_quality_summary": "Os dados apresentam qualidade excelente segundo as verificações realizadas. Resultado geral: 100.0/100. A nota é estrutural (preenchimento, tipos e linhas repetidas); regras de negócio entre colunas, como uma parte maior que o total, não são verificadas.",
+  "executive_summary": "Analisamos 1 aba(s), 2 colunas e 4 linhas avaliadas.",
+  "key_findings": [
+   {
+    "description": "Permite comparar Quantidade de registros entre status e explorar quais grupos concentram os maiores valores.",
+    "id": "comparison-quantidade-de-registros-por-status",
+    "importance": "Prioridade média",
+    "insight_id": "comparison-quantidade-de-registros-por-status",
+    "title": "Quais categorias de status concentram maior quantidade de registros?",
+    "type": "Comparação",
+    "warnings": [],
+    "why": "A análise sugeriu isso porque status pode ser usado para agrupar os dados e Quantidade de registros foi identificado como valor mensurável."
+   },
+   {
+    "description": "Pode resumir Quantidade de registros em um indicador; regras de cálculo ainda precisam ser confirmadas quando aplicável.",
+    "id": "kpi-quantidade-de-registros",
+    "importance": "Prioridade média",
+    "insight_id": "kpi-quantidade-de-registros",
+    "title": "Qual é o valor de Quantidade de registros?",
+    "type": "Indicador",
+    "warnings": [],
+    "why": "A análise sugeriu isso porque Quantidade de registros foi identificado como valor mensurável."
+   }
+  ],
   "quality_components": [
    {
     "description": "Quanto dos campos analisados está preenchido.",
@@ -69,24 +233,122 @@
   "technical_details_available": true,
   "title": "Resumo da análise",
   "what_was_found": [
-   "Foram identificadas 1 dimensão(ões) para agrupar comparações, 0 medida(s) que podem apoiar indicadores e 0 campo(s) de data.",
+   "Foram identificadas 1 dimensão(ões) para agrupar comparações, 1 medida(s) que podem apoiar indicadores e 0 campo(s) de data.",
    "Esta tabela tem 4 registros e 2 colunas. A estrutura contém 1 campo(s) de identificação, 1 categoria(s) para agrupar os dados."
   ]
  },
  "insights": {
-  "candidate_count": 0,
-  "deduplicated_count": 0,
+  "candidate_count": 3,
+  "deduplicated_count": 3,
   "duplicates_removed": 0,
   "generated": true,
-  "items": [],
+  "items": [
+   {
+    "business_question": "Quais categorias de status concentram maior quantidade de registros?",
+    "confidence": "medium",
+    "dates": [],
+    "dimensions": [
+     {
+      "column": "status",
+      "table": "Dados"
+     }
+    ],
+    "evidence": [
+     "status foi identificada como dimensão categórica.",
+     "Quantidade de registros foi identificada como medida (integer).",
+     "Confiança semântica: medium; preenchimento observado: dimensão 100.0%, medida 100.0%."
+    ],
+    "id": "comparison-quantidade-de-registros-por-status",
+    "measures": [
+     {
+      "column": "Quantidade de registros",
+      "table": "Dados"
+     }
+    ],
+    "priority": "medium",
+    "reason": "Combinação gerada porque status é dimensão e Quantidade de registros é medida na mesma aba. O nome da medida e da dimensão contribui apenas como evidência heurística, não como confirmação do contexto empresarial.",
+    "relevance_score": 92,
+    "title": "Quantidade de registros por status",
+    "type": "comparison",
+    "visual": "barras/colunas",
+    "warnings": []
+   },
+   {
+    "business_question": "Qual é o valor de Quantidade de registros?",
+    "confidence": "medium",
+    "dates": [],
+    "dimensions": [],
+    "evidence": [
+     "A aba tem 4 linhas; cada linha é contada como um registro (COUNTROWS no Power BI)."
+    ],
+    "id": "kpi-quantidade-de-registros",
+    "measures": [
+     {
+      "column": "Quantidade de registros",
+      "table": "Dados"
+     }
+    ],
+    "priority": "medium",
+    "reason": "Quantidade de registros foi reconhecida como medida (integer), com confiança medium e preenchimento 100.0%. O score também considera a relevância semântica do nome e a qualidade geral dos dados.",
+    "relevance_score": 73,
+    "title": "Quantidade de registros",
+    "type": "kpi",
+    "visual": "card/KPI",
+    "warnings": []
+   },
+   {
+    "business_question": "Quais registros de id devem ser revisados por Quantidade de registros?",
+    "confidence": "medium",
+    "dates": [],
+    "dimensions": [
+     {
+      "column": "id",
+      "table": "Dados"
+     }
+    ],
+    "evidence": [
+     "id atende aos critérios atuais de identificador.",
+     "Quantidade de registros foi reconhecida como medida."
+    ],
+    "id": "detail-table-detalhamento-de-quantidade-de-registros-por-id",
+    "measures": [
+     {
+      "column": "Quantidade de registros",
+      "table": "Dados"
+     }
+    ],
+    "priority": "low",
+    "reason": "A combinação oferece contexto de registro; o relatório contém referências de campos, sem valores brutos.",
+    "relevance_score": 63,
+    "title": "Detalhamento de Quantidade de registros por id",
+    "type": "detail_table",
+    "visual": "tabela detalhada",
+    "warnings": []
+   }
+  ],
   "top_limit": 12,
-  "warnings": [
-   "Não foram encontradas combinações suficientes de dimensão, medida ou data para sugerir análises."
-  ]
+  "warnings": []
  },
  "kpis": {
   "calculation_candidates": [],
-  "suggested": []
+  "suggested": [
+   {
+    "confidence": "medium",
+    "evidence": [
+     "A aba tem 4 linhas; cada linha é contada como um registro (COUNTROWS no Power BI).",
+     "Medida calculada; nenhum valor individual é incluído."
+    ],
+    "measure": {
+     "column": "Quantidade de registros",
+     "table": "Dados"
+    },
+    "name": "Quantidade de registros",
+    "priority": "medium",
+    "reason": "Medida calculada, não uma coluna: conta as linhas da tabela. Renomeie conforme o que cada linha representa (por exemplo, acidentes ou pedidos).",
+    "relevance_score": 73,
+    "table": "Dados"
+   }
+  ]
  },
  "quality": {
   "alerts": [
@@ -150,7 +412,24 @@
     "temporal_support": false
    }
   ],
-  "measures": [],
+  "measures": [
+   {
+    "completeness_pct": 100.0,
+    "confidence": "medium",
+    "distinct_count": null,
+    "evidence": [
+     "A aba tem 4 linhas; cada linha é contada como um registro (COUNTROWS no Power BI)."
+    ],
+    "format": "integer",
+    "name": "Quantidade de registros",
+    "reason": "Medida calculada, não uma coluna: conta as linhas da tabela. Renomeie conforme o que cada linha representa (por exemplo, acidentes ou pedidos).",
+    "role": "measure",
+    "source": "contagem de linhas",
+    "table": "Dados",
+    "temporal_periods": null,
+    "temporal_support": false
+   }
+  ],
   "possible_foreign_keys": [],
   "relationships": [],
   "semantic_warnings": [],
@@ -181,7 +460,7 @@
     ],
     "evidence": [
      "Classificação V1: possível tabela de referência (low).",
-     "Semantic layer: 1 dimensões e 0 medidas elegíveis."
+     "Semantic layer: 1 dimensões e 1 medidas elegíveis."
     ],
     "identifiers": [
      {
@@ -202,7 +481,24 @@
       "temporal_support": false
      }
     ],
-    "measures": [],
+    "measures": [
+     {
+      "completeness_pct": 100.0,
+      "confidence": "medium",
+      "distinct_count": null,
+      "evidence": [
+       "A aba tem 4 linhas; cada linha é contada como um registro (COUNTROWS no Power BI)."
+      ],
+      "format": "integer",
+      "name": "Quantidade de registros",
+      "reason": "Medida calculada, não uma coluna: conta as linhas da tabela. Renomeie conforme o que cada linha representa (por exemplo, acidentes ou pedidos).",
+      "role": "measure",
+      "source": "contagem de linhas",
+      "table": "Dados",
+      "temporal_periods": null,
+      "temporal_support": false
+     }
+    ],
     "name": "Dados",
     "reason": "A tabela é compacta e possui alta unicidade por coluna.",
     "table_type": "possível tabela de referência"

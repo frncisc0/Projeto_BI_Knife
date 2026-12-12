@@ -35,7 +35,7 @@
    }
   ],
   "dashboard_summary": "Ainda não há evidência suficiente para recomendar páginas de dashboard com segurança.",
-  "data_quality_summary": "Os dados apresentam qualidade excelente segundo as verificações realizadas. Resultado geral: 100.0/100.",
+  "data_quality_summary": "Os dados apresentam qualidade excelente segundo as verificações realizadas. Resultado geral: 100.0/100. A nota é estrutural (preenchimento, tipos e linhas repetidas); regras de negócio entre colunas, como uma parte maior que o total, não são verificadas.",
   "executive_summary": "Analisamos 1 aba(s), 7 colunas e 4 linhas avaliadas. Não foram encontradas análises com evidência suficiente para destacar como prioritárias.",
   "key_findings": [],
   "quality_components": [

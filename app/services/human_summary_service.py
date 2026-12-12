@@ -164,7 +164,9 @@ def _executive_summary(analysis: FileAnalysis) -> str:
 def _quality_overview(analysis: FileAnalysis) -> tuple[str, list[dict[str, Any]]]:
     quality = analysis.quality
     quality_summary = QUALITY_TEXT.get(quality.classification, "A qualidade foi avaliada pelas verificações disponíveis.")
-    quality_summary += f" Resultado geral: {quality.score:.1f}/100."
+    quality_summary += (f" Resultado geral: {quality.score:.1f}/100. A nota é estrutural (preenchimento, tipos e "
+                        "linhas repetidas); regras de negócio entre colunas, como uma parte maior que o total, "
+                        "não são verificadas.")
     components = [
         {"name": "Completude", "value": quality.completeness_pct, "description": "Quanto dos campos analisados está preenchido."},
         {"name": "Consistência", "value": quality.consistency_pct, "description": "Se os valores seguem padrões compatíveis."},

@@ -108,6 +108,28 @@ def _semantic_field(table: Any, column: Any) -> tuple[str, SemanticField] | None
     return None
 
 
+ROW_COUNT_MEASURE = "Quantidade de registros"
+
+
+def _row_count_measure(table: Any, dimensions: list[SemanticField], dates: list[SemanticField],
+                       measures: list[SemanticField]) -> SemanticField | None:
+    """Counting rows is the first question of an event table (accidents, orders, tickets):
+    "how many per state, per weekday, per month?". It needs no numeric column, only a
+    dimension or a usable date to break it down by."""
+    if not table.rows or not (dimensions or any(date.temporal_support for date in dates)):
+        return None
+    if any(fold(field.name) == fold(ROW_COUNT_MEASURE) for field in measures):
+        return None
+    return SemanticField(
+        table=table.name, name=ROW_COUNT_MEASURE, role="measure", confidence="medium",
+        source="contagem de linhas",
+        evidence=[f"A aba tem {table.rows:,} linhas; cada linha é contada como um registro (COUNTROWS no Power BI)."],
+        reason=("Medida calculada, não uma coluna: conta as linhas da tabela. Renomeie conforme o que cada "
+                "linha representa (por exemplo, acidentes ou pedidos)."),
+        format="integer", completeness_pct=100.0,
+    )
+
+
 def _semantic_table(table: Any) -> SemanticTable:
     buckets: dict[str, list[SemanticField]] = {"dimension": [], "measure": [], "date": [], "identifier": []}
     for column in table.column_analyses:
@@ -116,6 +138,9 @@ def _semantic_table(table: Any) -> SemanticTable:
             bucket, candidate = classified
             buckets[bucket].append(candidate)
     table_dimensions, table_measures = buckets["dimension"], buckets["measure"]
+    row_count = _row_count_measure(table, table_dimensions, buckets["date"], table_measures)
+    if row_count is not None:
+        table_measures.insert(0, row_count)
     kind, kind_confidence, kind_reason = _table_kind(table, table_dimensions, table_measures)
     evidence = [f"Classificação V1: {table.table_type} ({table.table_type_confidence})."]
     if len(table_dimensions) or len(table_measures):

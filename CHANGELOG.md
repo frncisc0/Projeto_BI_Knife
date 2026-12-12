@@ -1,5 +1,19 @@
 # Changelog
 
+## Não lançado
+
+Correções de confiabilidade encontradas ao analisar os arquivos públicos DATATRAN da PRF (2021-2025). Testes em `tests/unit/test_datatran_regressions.py`.
+
+### Corrigido
+- **Horário sem data não ganha mais uma data inventada.** Uma coluna como `horario` (`08:30:00`) era lida como data/hora do dia da análise (por exemplo, 12/12/2026). Agora é do tipo `hora`, tratada como atributo de agrupamento, e o motivo do tipo indica usar o tipo Hora no Power BI.
+- **Linhas repetidas são contadas no arquivo inteiro**, não só na amostra. Num CSV de 65 mil linhas com 30 colunas, só 8.333 linhas são perfiladas, e a amostra encontrava cerca de 1 em 70 pares repetidos (1 de 50 no teste). A contagem agora é feita durante a leitura de todas as linhas (CSV e Excel), com custo de tempo desprezível, e a unicidade da nota usa o total de linhas.
+- **Números de um CSV têm a mesma confiança que números de uma planilha.** Como o CSV é lido como texto (para preservar zeros à esquerda), toda medida de CSV ficava com confiança baixa, e por isso nenhuma página de dashboard era recomendada. Números limpos agora têm confiança média.
+- **Latitude e longitude não são mais medidas** (somá-las não responde nenhuma pergunta), e `br`/`rodovia` passam a ser dimensões.
+
+### Adicionado
+- **Medida "Quantidade de registros"** (COUNTROWS) em tabelas com dimensões ou datas, para perguntas como "quantos acidentes por UF, por dia da semana, por mês".
+- **A nota de qualidade diz o que mede**: é estrutural (preenchimento, tipos, validade, repetições); regras de negócio entre colunas, como uma parte maior que o total, não são verificadas.
+
 ## 3.1.0 — 2026-12-12 (Fundação)
 
 Versão de engenharia: o diagnóstico continua o mesmo, mas o código ficou mais fácil e seguro de mudar, e a ferramenta ficou mais fácil de instalar.

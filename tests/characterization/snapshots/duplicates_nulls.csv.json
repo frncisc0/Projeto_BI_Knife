@@ -138,7 +138,7 @@
    }
   ],
   "dashboard_summary": "O dashboard pode ser organizado em 1 página(s), com 1 indicador(es) priorizado(s).",
-  "data_quality_summary": "Os dados apresentam boa qualidade geral, com alguns pontos que podem merecer revisão. Resultado geral: 90.0/100.",
+  "data_quality_summary": "Os dados apresentam boa qualidade geral, com alguns pontos que podem merecer revisão. Resultado geral: 90.0/100. A nota é estrutural (preenchimento, tipos e linhas repetidas); regras de negócio entre colunas, como uma parte maior que o total, não são verificadas.",
   "executive_summary": "Analisamos 1 aba(s), 3 colunas e 5 linhas avaliadas.",
   "key_findings": [
    {

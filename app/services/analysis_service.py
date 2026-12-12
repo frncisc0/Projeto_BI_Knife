@@ -190,7 +190,9 @@ def _profile_column(series: pd.Series, column_name: str, table_name: str, rows_a
 # --- Step 2d: one table ------------------------------------------------------
 
 def _table_quality(rows: int, columns: int, duplicate_rows: int, column_analyses: list[ColumnAnalysis],
-                   integrity_pct: float | None = None):
+                   integrity_pct: float | None = None, rows_total: int | None = None):
+    """``rows`` are the profiled rows; ``duplicate_rows`` are counted over ``rows_total``
+    (the whole table) when the reader counted them on every record."""
     return quality_score(
         rows, columns,
         sum(column.null_count for column in column_analyses),
@@ -200,6 +202,7 @@ def _table_quality(rows: int, columns: int, duplicate_rows: int, column_analyses
         integrity_pct,
         [column.name for column in column_analyses if column.null_count],
         [column.name for column in column_analyses if column.inconsistent_values],
+        duplicate_base_rows=rows_total,
     )
 
 
@@ -246,7 +249,8 @@ def _profile_table(table_name: str, frame: pd.DataFrame, metadata: dict[str, Any
     empty_rows = int(metadata.get("rows_empty", empty_row_mask.sum()))
     empty_columns = int(sum(frame[column].isna().all() or frame[column].astype(str).str.strip().eq("").all()
                             for column in frame.columns))
-    duplicate_rows = duplicate_row_count(frame)
+    # Readers count repeated rows over the whole table; the sample would find only a fraction.
+    duplicate_rows = int(metadata.get("duplicate_rows_total", duplicate_row_count(frame)))
 
     column_analyses: list[ColumnAnalysis] = []
     key_candidates: list[dict[str, Any]] = []
@@ -278,7 +282,8 @@ def _profile_table(table_name: str, frame: pd.DataFrame, metadata: dict[str, Any
         empty_columns=empty_columns, duplicate_rows=duplicate_rows,
         table_type=kind, table_type_confidence=kind_confidence, table_type_reason=kind_reason,
         key_candidates=key_candidates,
-        quality=_table_quality(rows_analyzed, len(frame.columns), duplicate_rows, column_analyses),
+        quality=_table_quality(rows_analyzed, len(frame.columns), duplicate_rows, column_analyses,
+                               rows_total=rows_total),
         column_analyses=column_analyses,
     )
     totals = ctx.totals
@@ -329,7 +334,7 @@ def _apply_relationship_quality(tables: list[TableAnalysis], relationships: list
         table_integrity = (sum(relation.coverage_pct for relation in table_relations) / len(table_relations)
                            if table_relations else None)
         table.quality = _table_quality(table.rows_analyzed, table.columns_analyzed, table.duplicate_rows,
-                                       table.column_analyses, table_integrity)
+                                       table.column_analyses, table_integrity, rows_total=table.rows)
     return integrity_pct
 
 
@@ -342,6 +347,7 @@ def _overall_quality(tables: list[TableAnalysis], totals: _Totals, integrity_pct
         integrity_pct,
         [column.name for column in columns if column.null_count],
         [column.name for column in columns if column.inconsistent_values],
+        duplicate_base_rows=totals.rows,
     )
 
 

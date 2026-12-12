@@ -282,7 +282,8 @@ def _measure_kpis(model: SemanticModel, analysis: FileAnalysis | None,
             kpis.append({
                 "name": measure.name, "table": table.name, "measure": _ref(measure),
                 "confidence": confidence, "relevance_score": score, "priority": priority,
-                "evidence": [*measure.evidence, "A coluna foi classificada como medida; nenhum valor individual é incluído."],
+                "evidence": [*measure.evidence, "A coluna foi classificada como medida; nenhum valor individual é incluído."
+                             if measure.source == "AnalysisResult" else "Medida calculada; nenhum valor individual é incluído."],
                 "reason": measure.reason,
             })
             insights.append(_insight(

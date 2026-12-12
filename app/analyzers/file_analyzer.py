@@ -6,6 +6,7 @@ from collections.abc import Callable
 from io import BytesIO, StringIO
 from typing import Any
 
+import numpy as np
 import pandas as pd
 from openpyxl import load_workbook
 
@@ -210,11 +211,13 @@ def _sheet_progress(on_progress: Callable[[dict[str, Any]], None] | None, sheet_
 
 
 def _sample_worksheet_rows(worksheet: Any, bounds: dict[str, Any], columns: int, target: int,
-                           report: Callable[..., None]) -> list[tuple[Any, ...]]:
-    """Uniform reservoir sample (fixed seed) of the non-empty data rows of a worksheet."""
+                           report: Callable[..., None]) -> tuple[list[tuple[Any, ...]], int]:
+    """Uniform reservoir sample (fixed seed) of the non-empty data rows of a worksheet,
+    and the number of repeated rows among all of them (not only the sample)."""
     reservoir: list[tuple[Any, ...]] = []
     if bounds["data_start_row"] is None:
-        return reservoir
+        return reservoir, 0
+    row_hashes: list[int] = []
     rng = random.Random(0)
     seen_rows = 0
     for row_number, values in enumerate(worksheet.iter_rows(
@@ -223,6 +226,7 @@ def _sample_worksheet_rows(worksheet: Any, bounds: dict[str, Any], columns: int,
         if not _nonempty_row(values):
             continue
         seen_rows += 1
+        row_hashes.append(hash(values))
         if len(reservoir) < target:
             reservoir.append(values)
         elif target:
@@ -233,7 +237,7 @@ def _sample_worksheet_rows(worksheet: Any, bounds: dict[str, Any], columns: int,
             fraction = (row_number - bounds["data_start_row"] + 1) / max(
                 1, bounds["data_end_row"] - bounds["data_start_row"] + 1)
             report(sheet_progress=0.7 + 0.3 * min(1.0, fraction), scanned_rows=row_number)
-    return reservoir
+    return reservoir, _duplicates_from_hashes([np.array(row_hashes, dtype=np.int64)])
 
 
 def _read_worksheet(worksheet: Any, sheet_index: int, total_sheets: int, remaining_cells: int, settings: Any,
@@ -251,7 +255,7 @@ def _read_worksheet(worksheet: Any, sheet_index: int, total_sheets: int, remaini
     columns_analyzed = min(columns_total, settings.max_columns_to_analyze)
     row_limit = min(_row_limit(columns_analyzed), remaining_cells // max(1, columns_analyzed))
     target = min(int(bounds["rows_available"]), row_limit)
-    reservoir = _sample_worksheet_rows(worksheet, bounds, columns_analyzed, target, report)
+    reservoir, duplicate_rows = _sample_worksheet_rows(worksheet, bounds, columns_analyzed, target, report)
     headers = bounds.get("header_labels") or [f"Coluna {index + 1}" for index in range(columns_analyzed)]
     headers = headers[:columns_analyzed]
     frame = pd.DataFrame(reservoir, columns=headers) if reservoir and headers else pd.DataFrame(columns=headers)
@@ -259,6 +263,7 @@ def _read_worksheet(worksheet: Any, sheet_index: int, total_sheets: int, remaini
     worksheet_status = "completed_empty" if not bounds["rows_available"] else "completed" if len(frame) else "skipped"
     frame.attrs.update({"total_rows": int(bounds["rows_available"]), "rows_available": int(bounds["rows_available"]),
                         "rows_analyzed": len(frame), "sampled": sampled,
+                        "duplicate_rows_total": duplicate_rows,
                         "sampling_method": "uniform_reservoir" if sampled else "none",
                         "columns_total": columns_total, "columns_analyzed": columns_analyzed,
                         "tables_total": total_sheets, "worksheet_status": worksheet_status,
@@ -310,10 +315,22 @@ def _read_xlsx(content: bytes, settings: Any, deadline: float,
         workbook.close()
 
 
+def _duplicates_from_hashes(hashes: list[np.ndarray]) -> int:
+    """Rows whose 64-bit hash repeats an earlier row's (collisions are negligible at these sizes)."""
+    if not hashes:
+        return 0
+    combined = np.concatenate(hashes)
+    return int(len(combined) - len(np.unique(combined)))
+
+
 def _count_csv_rows(content: bytes, read_options: dict[str, Any], has_header: bool, deadline: float,
-                    on_progress: Callable[[dict[str, Any]], None] | None) -> int:
-    """Count records in bounded chunks, reporting progress."""
+                    on_progress: Callable[[dict[str, Any]], None] | None) -> tuple[int, int]:
+    """Count records and repeated rows of the whole file in bounded chunks, reporting progress.
+
+    Repeated rows are counted on every record, not on the profiling sample: a sample of 12%
+    finds only about 1 in 70 of the repeated pairs of a file."""
     total_rows = 0
+    hashes: list[np.ndarray] = []
     # Progress is measured in physical lines: asking the reader for its byte
     # position (tell) is not allowed while pandas iterates the file.
     physical_lines = max(1, content.count(b"\n") + (0 if content.endswith(b"\n") else 1) - (1 if has_header else 0))
@@ -322,13 +339,14 @@ def _count_csv_rows(content: bytes, read_options: dict[str, Any], has_header: bo
         for chunk in reader:
             _check_deadline(deadline)
             total_rows += len(chunk)
+            hashes.append(pd.util.hash_pandas_object(chunk, index=False).to_numpy())
             if on_progress:
                 on_progress({"stage": "csv_reading", "stage_progress": min(1.0, total_rows / physical_lines),
                              "records_scanned": total_rows, "current_sheet": 1, "total_sheets": 1,
                              "message": f"Contando registros CSV: {total_rows:,}"})
     finally:
         reader.close()
-    return total_rows
+    return total_rows, _duplicates_from_hashes(hashes)
 
 
 def _uniform_csv_sample(content: bytes, read_options: dict[str, Any], columns: list[Any], total_rows: int,
@@ -372,7 +390,7 @@ def _read_csv(content: bytes, csv_encoding: str | None, csv_delimiter: str, deci
     header_frame = pd.read_csv(BytesIO(content), nrows=0 if has_header else 1, **read_options)
     total_columns = len(header_frame.columns)
     selected_columns = list(header_frame.columns[:settings.max_columns_to_analyze])
-    total_rows = _count_csv_rows(content, read_options, has_header, deadline, on_progress)
+    total_rows, duplicate_rows = _count_csv_rows(content, read_options, has_header, deadline, on_progress)
     row_limit = _row_limit(total_columns)
     if total_rows > row_limit:
         frame = _uniform_csv_sample(content, read_options, selected_columns, total_rows, row_limit, deadline)
@@ -381,7 +399,7 @@ def _read_csv(content: bytes, csv_encoding: str | None, csv_delimiter: str, deci
         frame = pd.read_csv(BytesIO(content), nrows=row_limit, usecols=selected_columns, **read_options)
         sampling_method = "none"
     _check_deadline(deadline)
-    frame.attrs.update({"total_rows": total_rows, "rows_analyzed": len(frame),
+    frame.attrs.update({"total_rows": total_rows, "rows_analyzed": len(frame), "duplicate_rows_total": duplicate_rows,
                         "sampled": total_rows > len(frame), "sampling_method": sampling_method,
                         "columns_total": total_columns,
                         "columns_analyzed": len(frame.columns),

@@ -12,12 +12,13 @@ def classify_quality(score: float, excellent: float, good: float, attention: flo
 def quality_score(rows: int, columns: int, null_count: int, invalid_count: int, duplicate_rows: int,
              cells_override: int | None = None, inconsistent_columns: int = 0,
              integrity_pct: float | None = None, affected_null_columns: list[str] | None = None,
-             affected_invalid_columns: list[str] | None = None) -> QualityAnalysis:
+             affected_invalid_columns: list[str] | None = None,
+             duplicate_base_rows: int | None = None) -> QualityAnalysis:
     settings = get_settings()
     cells = max(1, cells_override if cells_override is not None else rows * columns)
     no_structure = rows == 0 or columns == 0
     completeness = 0.0 if no_structure else max(0.0, 100 - null_count / cells * 100)
-    uniqueness = max(0.0, 100 - duplicate_rows / max(1, rows) * 100)
+    uniqueness = max(0.0, 100 - duplicate_rows / max(1, duplicate_base_rows or rows) * 100)
     validity = max(0.0, 100 - invalid_count / max(1, cells - null_count) * 100)
     consistency = max(0.0, 100 - inconsistent_columns / max(1, columns) * 100)
     dimensions = {

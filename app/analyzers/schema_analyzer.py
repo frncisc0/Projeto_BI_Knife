@@ -1,7 +1,7 @@
 
 import pandas as pd
 
-from app.analyzers.date_parsing import parse_dates
+from app.analyzers.date_parsing import is_time_of_day, parse_dates
 from app.analyzers.statistics_analyzer import numeric_values
 from app.core.text import tokens
 
@@ -14,9 +14,11 @@ MEASURE_TERMS = {
     "amount", "cost", "revenue", "salary", "charge", "withholding", "liability",
 }
 CATEGORY_TERMS = {
-    "empresa", "contratada", "gestor", "diretoria", "gerencia", "status", "funcao", "linha", "negocio",
+    "rodovia", "br", "empresa", "contratada", "gestor", "diretoria", "gerencia", "status", "funcao", "linha", "negocio",
     "department", "departamento", "area", "fornecedor", "supplier", "manager", "company",
 }
+# Coordinates are numeric but never additive: summing or averaging them answers no question.
+GEO_COORDINATE_TERMS = {"latitude", "longitude", "lat", "lng", "lon", "coordenada", "coordenadas"}
 SENSITIVE_NAME_CATEGORIES = {
     "cpf": {"cpf"}, "cnpj": {"cnpj"}, "telefone": {"telefone", "celular", "phone", "mobile", "whatsapp"},
     "email": {"email", "mail"}, "rg": {"rg"}, "documento": {"documento", "document", "national_id", "ssn",
@@ -95,6 +97,8 @@ def infer_type(series: pd.Series, column_name: str = "") -> str:
         if _has_identifier_term(normalized_name) and numeric.nunique() / max(1, len(values)) >= 0.5:
             return "identificador"
         return "numérico (texto)"
+    if is_time_of_day(text_values).mean() >= 0.8:
+        return "hora"
     parsed_dates = parse_dates(values)
     if parsed_dates.notna().mean() >= 0.8:
         return "data/hora (texto)" if (parsed_dates.dt.hour != 0).any() else "data"
@@ -130,6 +134,10 @@ def type_reason(series: pd.Series, column_name: str, inferred_type: str) -> str:
     if "numérico (texto)" == inferred_type:
         rate = numeric_values(values).notna().mean() * 100
         return f"{rate:.1f}% dos valores de texto podem ser convertidos em números."
+    if inferred_type == "hora":
+        rate = is_time_of_day(values.astype(str).str.strip()).mean() * 100
+        return (f"{rate:.1f}% dos valores são horários sem data (hh:mm ou hh:mm:ss); "
+                "não recebem data artificial. No Power BI, use o tipo Hora.")
     if "data" in inferred_type:
         rate = parse_dates(values).notna().mean() * 100
         return f"{rate:.1f}% dos valores correspondem a datas interpretáveis."
@@ -183,6 +191,12 @@ def semantic_role(series: pd.Series, column_name: str, inferred_type: str) -> tu
         return "date", "medium"
     if inferred_type == "booleano":
         return "boolean", "medium"
+    if inferred_type == "hora":
+        # Time of day without a date: a grouping attribute (e.g. accidents by hour), never a timeline.
+        return "category", "medium"
+
+    if name_tokens & GEO_COORDINATE_TERMS:
+        return "unknown", "medium"
 
     numeric_ratio = _numeric_compatibility(values)
     unique_ratio = values.nunique(dropna=True) / max(1, len(values))
@@ -212,7 +226,10 @@ def semantic_role(series: pd.Series, column_name: str, inferred_type: str) -> tu
     if inferred_type in {"moeda", "percentual", "inteiro", "decimal"} and numeric_ratio >= 0.8:
         return "measure", "medium" if len(values) >= 5 else "low"
     if inferred_type == "numérico (texto)" and numeric_ratio >= 0.8:
-        return "measure", "low"
+        # CSV cells are kept as text on purpose, so clean numbers there are as reliable as
+        # numeric cells of a workbook; only mixed or formatted text stays low.
+        clean = numeric_ratio == 1.0 and len(values) >= 5 and physical_type(series) in {"integer", "number"}
+        return "measure", "medium" if clean else "low"
     if unique_ratio <= 0.5:
         return "category", "medium" if len(values) >= 5 else "low"
     text = values.astype(str).str.strip()
