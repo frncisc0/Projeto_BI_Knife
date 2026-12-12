@@ -10,7 +10,7 @@ and calling ``get_settings.cache_clear()``; no module needs to be reimported.
 """
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated, Any, ClassVar
+from typing import Annotated, Any, ClassVar, Literal
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -72,6 +72,11 @@ class Settings(BaseSettings):
     quality_consistency_weight: Weight = 0.15
     quality_validity_weight: Weight = 0.2
     quality_integrity_weight: Weight = 0.1
+
+    # Logging: rotating file in the user's local data folder (see app/core/logging_setup.py)
+    log_to_file: bool = True
+    log_dir: Path | None = None
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
     # Security: Host headers accepted by the local server (DNS rebinding protection)
     allowed_hosts: Annotated[list[str], NoDecode] = ["127.0.0.1", "localhost", "testserver"]
