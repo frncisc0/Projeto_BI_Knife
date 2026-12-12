@@ -1,8 +1,11 @@
 # Changelog
 
-## [Não lançado] — rumo à 3.1.0 (Fundação)
+## 3.1.0 — 2026-12-12 (Fundação)
+
+Versão de engenharia: o diagnóstico continua o mesmo, mas o código ficou mais fácil e seguro de mudar, e a ferramenta ficou mais fácil de instalar.
 
 ### Adicionado
+- **`Iniciar BI Knife.bat`**: dois cliques para usar no Windows, sem terminal. Na primeira vez, encontra o Python 3.11+ instalado, cria o ambiente em `.venv` e instala as dependências do lockfile com verificação de hash; depois, inicia o servidor só em `127.0.0.1` e abre o navegador quando ele responde. Se o BI Knife já estiver aberto, só abre o navegador. Reinstala as dependências sozinho quando o lockfile muda. Sem Python, explica como instalar e abre o site oficial. `BI_KNIFE_PORT` troca a porta. A CI roda o arquivo de verdade no Windows a cada pull request.
 - **Exportar Markdown** (botão na tela de resultados e `POST /api/report-markdown`): um dossiê da estrutura dos dados pronto para colar em uma IA (ChatGPT, Claude, Gemini, Copilot) e pedir ajuda para montar o dashboard. Inclui instruções para a IA, tabelas e colunas (tipo, papel, % preenchido, cardinalidade, chaves), relacionamentos com % de correspondência, problemas de qualidade, modelo semântico, KPIs, perguntas e páginas sugeridas. **Não contém valores de células, nomes de categorias, exemplos nem estatísticas dos valores**; colunas pessoais aparecem marcadas com 🔒. Com cerca de 2 mil tokens para dois arquivos, ocupa uma fração do JSON (~28 mil).
 
 ### Alterado

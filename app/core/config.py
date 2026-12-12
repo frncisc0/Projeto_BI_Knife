@@ -34,7 +34,7 @@ class Settings(BaseSettings):
 
     # Constants: not configurable by environment.
     app_name: ClassVar[str] = "BI Swiss Knife"
-    version: ClassVar[str] = "3.0.3"  # kept equal to pyproject.toml by tests/unit/test_settings.py
+    version: ClassVar[str] = "3.1.0"  # kept equal to pyproject.toml by tests/unit/test_settings.py
     allowed_extensions: ClassVar[frozenset[str]] = frozenset({".xlsx", ".xlsm", ".csv"})
     frontend_dir: ClassVar[Path] = Path(__file__).resolve().parents[2] / "frontend"
 
