@@ -8,10 +8,10 @@ import logging.handlers
 import pytest
 from fastapi.testclient import TestClient
 
-from app.api import routes
 from app.core.config import Settings
 from app.core.logging_setup import PrivacyFilter, configure_logging
 from app.main import app
+from app.services import batch_analysis_service
 
 CANARY = "CANARIO_7f3a9c"
 SECRETS = [CANARY, "ana.souza@empresa.com.br", "123.456.789-09", "12.345.678/0001-90", "(11) 98765-4321",
@@ -53,7 +53,7 @@ def test_log_file_receives_errors_without_canary_values(tmp_path, monkeypatch):
     try:
         def fail(*args, **kwargs):
             raise RuntimeError(f"pandas context: {CANARY} ana.souza@empresa.com.br")
-        monkeypatch.setattr(routes, "analyze_file", fail)
+        monkeypatch.setattr(batch_analysis_service, "analyze_file", fail)
         content = b"nome;email;cpf\nAna;ana.souza@empresa.com.br;123.456.789-09\n"
         with TestClient(app) as client:
             client.post("/api/analyze-batch", files=[("uploads", ("salarios_2026.csv", content))])

@@ -12,6 +12,7 @@ from starlette.datastructures import UploadFile
 from app.ai.provider import NoAIProvider
 from app.api import routes
 from app.api.routes import analyze, analyze_batch
+from app.services import batch_analysis_service
 from app.services.analysis_service import analyze_file
 
 
@@ -62,7 +63,7 @@ def test_unexpected_error_logs_only_exception_type(monkeypatch, caplog):
     def fail_with_sensitive_text(*args, **kwargs):
         raise RuntimeError(f"parser context included {secret}")
 
-    monkeypatch.setattr(routes, "analyze_file", fail_with_sensitive_text)
+    monkeypatch.setattr(batch_analysis_service, "analyze_file", fail_with_sensitive_text)
     upload = UploadFile(filename="synthetic.csv", file=BytesIO(b"email\nperson@example.test\n"))
     with caplog.at_level("ERROR"):
         result = asyncio.run(analyze_batch([upload], "auto", "auto", "auto"))

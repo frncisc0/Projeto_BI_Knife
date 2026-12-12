@@ -1,8 +1,6 @@
 import asyncio
 import json
 import logging
-from collections.abc import Callable
-from dataclasses import dataclass, field
 from io import BytesIO
 
 from fastapi import APIRouter, Body, File, Form, HTTPException, UploadFile
@@ -10,18 +8,17 @@ from fastapi.responses import Response
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile as StoredUploadFile
 
-from app.analyzers.quality_score import classify_quality
-from app.analyzers.relationship_analyzer import suggest_relationships
 from app.core.config import get_settings
 from app.core.exceptions import AnalysisError, FileValidationError
 from app.security.file_validation import display_filename, validate_upload_detailed
 from app.services.analysis_service import analyze_file
+from app.services.batch_analysis_service import UNEXPECTED_FILE_ERROR, BatchAnalysis
 from app.services.html_report_service import render_html_report
 from app.services.markdown_report_service import render_markdown_report
 from app.services.pdf_report_service import render_pdf_report
 from app.services.progress_tracker import create_analysis_job, get_analysis_job
 from app.services.report_filename_service import content_disposition, report_filename
-from app.services.report_service import refresh_discovery_payload, report_payload
+from app.services.report_service import report_payload
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api")
@@ -159,33 +156,6 @@ async def _read_upload(upload: UploadFile, file_limit: int, batch_remaining: int
     return b"".join(chunks)
 
 
-def _apply_integrity_quality(quality: dict, report_settings: dict, integrity_pct: float) -> None:
-    """Recalculate the existing weighted score after batch relationships are known."""
-    weights = report_settings.get("quality_weights", {})
-    dimensions = {
-        "completeness": quality["completeness_pct"],
-        "uniqueness": quality["uniqueness_pct"],
-        "consistency": quality["consistency_pct"],
-        "validity": quality["validity_pct"],
-        "integrity": integrity_pct,
-    }
-    total_weight = sum(weights.get(name, 0) for name in dimensions)
-    if not total_weight:
-        return
-    score = round(sum(dimensions[name] * weights.get(name, 0) for name in dimensions) / total_weight, 1)
-    thresholds = report_settings.get("quality_thresholds", {})
-    quality["score"] = score
-    quality["classification"] = classify_quality(
-        score, thresholds.get("excellent", 95), thresholds.get("good", 85), thresholds.get("attention", 65))
-    quality["integrity_pct"] = round(integrity_pct, 1)
-    quality["integrity_assessed"] = True
-    if integrity_pct < 95:
-        quality.setdefault("alerts", []).append({
-            "severity": "attention", "count": round(100 - integrity_pct, 1),
-            "message": f"Candidatos a relacionamento apresentam {100 - integrity_pct:.1f}% de valores sem correspondência estimada.",
-        })
-
-
 @router.post("/analyze-batch")
 async def analyze_batch(
     uploads: list[UploadFile] = File(...),
@@ -222,108 +192,6 @@ async def _validated_header_modes(uploads: list[UploadFile], csv_delimiter: str,
     return file_header_modes
 
 
-def _is_csv_upload(upload: UploadFile) -> bool:
-    return (upload.filename or "").casefold().endswith(".csv")
-
-
-@dataclass
-class _BatchState:
-    """Running totals shared by the files of one batch."""
-    total_files: int
-    csv_uploads_remaining: int
-    relationship_remaining: int
-    progress_callback: Callable[[dict], None] | None
-    batch_bytes: int = 0
-    over_batch_limit: bool = False
-    relationship_frames: dict = field(default_factory=dict)
-
-    def report(self, event: dict, index: int, filename: str) -> None:
-        if self.progress_callback:
-            self.progress_callback({**event, "current_file": index + 1, "total_files": self.total_files,
-                                    "filename": filename})
-
-
-async def _analyze_upload(upload: UploadFile, index: int, header_mode: str, csv_delimiter: str,
-                          decimal_separator: str, state: _BatchState) -> dict:
-    """Analyze one upload of the batch; failures become a per-file error instead of failing the batch."""
-    settings = get_settings()
-    filename = display_filename(upload.filename)
-    state.report({"stage": "validating", "message": f"Validando arquivo {index + 1} de {state.total_files}"},
-                 index, filename)
-    # CSV files share the batch budget of cells kept for cross-file relationship detection.
-    is_csv = _is_csv_upload(upload)
-    budget_share = state.relationship_remaining // max(1, state.csv_uploads_remaining) if is_csv else 0
-    file_relationship_budget = [budget_share] if is_csv else None
-    if is_csv:
-        state.csv_uploads_remaining -= 1
-    if state.over_batch_limit:
-        return {"filename": filename, "analysis": None,
-                "error": f"A seleção excedeu o limite total de {settings.max_batch_size_mb} MB."}
-    try:
-        content = await _read_upload(upload, settings.max_file_size_mb * 1024 * 1024,
-                                     settings.max_batch_size_mb * 1024 * 1024 - state.batch_bytes,
-                                     settings.max_batch_size_mb)
-        state.batch_bytes += len(content)
-        state.report({"stage": "security", "message": "Verificando a segurança do arquivo"}, index, filename)
-        safe_name, file_type, encoding, security = validate_upload_detailed(upload.filename, content)
-
-        def report_progress(event: dict) -> None:
-            state.report({**event, "file_type": file_type}, index, filename)
-
-        analysis = await run_in_threadpool(analyze_file, filename or safe_name, file_type, content, encoding,
-                                           csv_delimiter, decimal_separator, header_mode,
-                                           relationship_frames=state.relationship_frames,
-                                           relationship_budget=file_relationship_budget,
-                                           relationship_prefix=f"{index}:{filename or safe_name}",
-                                           security_metadata=security, progress_callback=report_progress)
-        payload = await run_in_threadpool(report_payload, analysis)
-        return {"filename": filename or safe_name, "analysis": payload, "error": None}
-    except FileValidationError as exc:
-        if "limite total" in str(exc):
-            state.over_batch_limit = True
-        return {"filename": filename, "analysis": None, "error": str(exc)}
-    except AnalysisError as exc:
-        return {"filename": filename, "analysis": None, "error": str(exc)}
-    except Exception as exc:
-        logger.error("Unexpected batch analysis failure; error_type=%s", type(exc).__name__)
-        return {"filename": filename, "analysis": None,
-                "error": "Não foi possível analisar este arquivo. Verifique-o e tente novamente."}
-    finally:
-        if file_relationship_budget is not None:
-            state.relationship_remaining -= budget_share - file_relationship_budget[0]
-        await upload.close()
-
-
-def _strip_index(table: str) -> str:
-    """Relationship tables are keyed "<upload index>:<file name>"; reports show only the name."""
-    return table.split(":", 1)[1]
-
-
-def _attach_relationships(results: list[dict], relationships: list) -> None:
-    """Add cross-file relationships to both files' reports and rescore their integrity."""
-    relationships_by_file: dict[int, list] = {}
-    for relation in relationships:
-        relation_payload = relation.model_dump(mode="json")
-        try:
-            source_index = int(relation.source_table.split(":", 1)[0])
-            target_index = int(relation.target_table.split(":", 1)[0])
-        except (ValueError, IndexError):
-            continue
-        relation_payload["source_table"] = _strip_index(relation.source_table)
-        relation_payload["target_table"] = _strip_index(relation.target_table)
-        for result_index in {source_index, target_index}:
-            if 0 <= result_index < len(results) and results[result_index].get("analysis"):
-                results[result_index]["analysis"]["relationships"].append(relation_payload)
-                relationships_by_file.setdefault(result_index, []).append(relation)
-    for result_index, report_relations in relationships_by_file.items():
-        report = results[result_index]["analysis"]
-        integrity = sum(item.coverage_pct for item in report_relations) / len(report_relations)
-        _apply_integrity_quality(report["quality"], report["settings"], integrity)
-        for table in report["tables"]:
-            _apply_integrity_quality(table["quality"], report["settings"], integrity)
-        refresh_discovery_payload(report)
-
-
 async def _analyze_batch_impl(
     uploads: list[UploadFile],
     csv_delimiter: str,
@@ -332,34 +200,40 @@ async def _analyze_batch_impl(
     progress_callback=None,
     header_modes: str | None = None,
 ) -> dict:
-    """Shared batch implementation for synchronous and progress-job routes."""
+    """Shared batch implementation for synchronous and progress-job routes.
+
+    Reads each upload within the size limits and hands it to the BatchAnalysis use case."""
     file_header_modes = await _validated_header_modes(uploads, csv_delimiter, decimal_separator,
                                                       header_mode, header_modes)
-    state = _BatchState(total_files=len(uploads),
-                        csv_uploads_remaining=sum(_is_csv_upload(upload) for upload in uploads),
-                        relationship_remaining=get_settings().max_batch_relationship_cells,
-                        progress_callback=progress_callback)
-    results: list[dict] = []
+    settings = get_settings()
+    batch_limit = settings.max_batch_size_mb * 1024 * 1024
+    batch = BatchAnalysis([upload.filename for upload in uploads], csv_delimiter, decimal_separator,
+                          progress_callback)
+    over_batch_limit = False
     try:
         for index, upload in enumerate(uploads):
-            results.append(await _analyze_upload(upload, index, file_header_modes[index], csv_delimiter,
-                                                 decimal_separator, state))
+            slot = batch.start_file(index, upload.filename)
+            if over_batch_limit:
+                batch.fail(slot, f"A seleção excedeu o limite total de {settings.max_batch_size_mb} MB.")
+                continue
+            try:
+                content = await _read_upload(upload, settings.max_file_size_mb * 1024 * 1024,
+                                             batch_limit - batch.batch_bytes, settings.max_batch_size_mb)
+            except FileValidationError as exc:
+                over_batch_limit = "limite total" in str(exc)
+                batch.fail(slot, str(exc))
+                continue
+            except Exception as exc:
+                logger.error("Unexpected upload read failure; error_type=%s", type(exc).__name__)
+                batch.fail(slot, UNEXPECTED_FILE_ERROR)
+                continue
+            finally:
+                await upload.close()
+            # CPU-bound work runs in a worker thread so the event loop stays responsive.
+            await run_in_threadpool(batch.analyze, slot, content, file_header_modes[index])
     finally:
         await _close_all(uploads)
-    frames = state.relationship_frames
-    relationships = suggest_relationships(frames, []) if len(frames) > 1 else []
-    _attach_relationships(results, relationships)
-    frames.clear()
-    if progress_callback:
-        progress_callback({"stage": "finalizing", "current_file": len(uploads),
-                           "total_files": len(uploads), "message": "Finalizando relatório e relacionamentos"})
-    return {"results": results, "file_count": len(results), "total_bytes": state.batch_bytes,
-            "relationships": [
-                {**relation.model_dump(mode="json"),
-                 "source_table": _strip_index(relation.source_table),
-                 "target_table": _strip_index(relation.target_table)}
-                for relation in relationships
-            ]}
+    return await run_in_threadpool(batch.finish)
 
 
 @router.post("/analyze-progress")
