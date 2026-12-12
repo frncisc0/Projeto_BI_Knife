@@ -12,6 +12,7 @@
 - **Relacionamentos entre arquivos sumiam depois do diálogo de cabeçalho:** ao responder "a primeira linha é cabeçalho", a interface reanalisava só aquele arquivo, isolado. Agora reanalisa o lote inteiro com uma escolha por arquivo (`header_modes`), mantendo relações como `clientes.cliente_id → vendas.cliente_id`.
 
 ### Interno
+- Remoção de acentos feita em um único lugar (`app/core/text.py`); `schema_analyzer` e `structure/builder` tinham cópias manuais.
 - Detecção do delimitador CSV unificada em `app/core/csv_dialect.py` (era duplicada na validação do upload e no leitor).
 - `analyze_file` decomposta de 293 para 60 linhas: orquestrador de etapas com responsabilidade única. Chaves, score de qualidade e classificação de tabela foram para módulos próprios (`app/analyzers/keys.py`, `quality_score.py`, `table_kind.py`). Os snapshots de caracterização permaneceram idênticos.
 - Normalização de texto centralizada em `app/core/text.py` (3 cópias idênticas removidas); a regra de classificação da qualidade deixou de ser repetida em `routes.py`.
